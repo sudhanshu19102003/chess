@@ -20,6 +20,10 @@
   .tag { color: var(--muted); margin: 0 0 2rem; }
   pre { background: var(--box); border: 1px solid var(--edge); border-radius: 6px;
         box-shadow: 0 3px 0 var(--edge); padding: 1rem; overflow-x: auto; margin: .5rem 0 1.5rem; }
+  .cmd { position: relative; }
+  .cmd pre { padding-right: 5.5rem; }
+  .cmd button { position: absolute; top: .55rem; right: .55rem; font: inherit; font-size: .85rem; cursor: pointer;
+                background: var(--bg); color: var(--accent); border: 1px solid var(--edge); border-radius: 4px; padding: .2rem .6rem; }
   a { color: var(--accent); }
   img { max-width: 100%; border-radius: 6px; border: 1px solid var(--edge); margin: 1rem 0 2rem; }
   li { margin: .25rem 0; }
@@ -48,5 +52,16 @@
     <li>Source, releases and the full guide: <a href="https://github.com/sudhanshu19102003/chess">github.com/sudhanshu19102003/chess</a></li>
   </ul>
 </main>
+<script>
+  for (const pre of document.querySelectorAll('pre')) {
+    const box = document.createElement('div'), btn = document.createElement('button');
+    box.className = 'cmd'; btn.type = 'button'; btn.textContent = 'Copy';
+    btn.setAttribute('aria-label', 'Copy command');
+    pre.replaceWith(box); box.append(pre, btn);
+    btn.onclick = () => navigator.clipboard.writeText(pre.textContent).then(
+      () => { btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy', 1500); },
+      () => { btn.textContent = 'Select and copy'; });
+  }
+</script>
 </body>
 </html>
