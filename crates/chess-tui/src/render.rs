@@ -18,6 +18,7 @@ use crate::canvas::{Canvas, Rgb, hash, rgb, smoothstep, to_ansi256, wood};
 use crate::layout::{self, BoardGeom, Cells, Fit};
 use crate::panel;
 use crate::pieces::{self, PieceArt};
+use crate::terminal::Pixels;
 use crate::theme::*;
 
 /// A run of text in cell coordinates. Without an explicit background it
@@ -76,7 +77,7 @@ impl Renderer {
                 let mut cv = Canvas::new(w, 2 * h);
                 background(&mut cv);
                 let buf = frame.buffer_mut();
-                cv.flush(buf, area);
+                cv.flush(buf, area, Pixels::Half);
                 write_text(buf, area, &cv, &panel::zoom_message(zoom_in.unwrap_or(false), w, h));
                 return;
             }
@@ -103,12 +104,12 @@ impl Renderer {
         let [top, bottom] = layout.strips;
         let (top_side, bottom_side) = if app.flipped { (Side::White, Side::Black) } else { (Side::Black, Side::White) };
         // Each strip's text sits on the row nearer the board.
-        panel::strip(&mut cv, &mut text, app, top_side, top, top.y + top.h - 1, app.hires, now, t);
-        panel::strip(&mut cv, &mut text, app, bottom_side, bottom, bottom.y, app.hires, now, t);
+        panel::strip(&mut cv, &mut text, app, top_side, top, top.y + top.h - 1, app.pixels != Pixels::Half, now, t);
+        panel::strip(&mut cv, &mut text, app, bottom_side, bottom, bottom.y, app.pixels != Pixels::Half, now, t);
 
         // Pieces and the cursor go on top, on a canvas twice as fine when
-        // the terminal can show octants.
-        let k = if app.hires { 2 } else { 1 };
+        // the terminal can show finer characters.
+        let k = if app.pixels == Pixels::Half { 1 } else { 2 };
         if k > 1 {
             cv = cv.upscaled(k);
         }
@@ -135,7 +136,7 @@ impl Renderer {
         } else {
             panel::countdown_popup(&mut cv, &mut text, app, &g, now);
         }
-        self.finish(frame, &cv, &text);
+        self.finish(frame, &cv, &text, app.pixels);
     }
 
     /// The menu before a game, in place of the board: the night sky with
@@ -148,7 +149,7 @@ impl Renderer {
         background(&mut cv);
         let mut text = Vec::new();
         panel::home(&mut cv, &mut text, app, w, h, now, t);
-        let k = if app.hires { 2 } else { 1 };
+        let k = if app.pixels == Pixels::Half { 1 } else { 2 };
         if k > 1 {
             cv = cv.upscaled(k);
         }
@@ -157,15 +158,15 @@ impl Renderer {
         for (dx, color) in panel::HOME_TILES.into_iter().zip([Side::White, Side::Black]) {
             self.piece(&mut cv, &g, Piece { color, kind: Kind::King }, (x + dx) * k, 2 * (y + panel::HOME_TILE_ROW) * k, 0.0);
         }
-        self.finish(frame, &cv, &text);
+        self.finish(frame, &cv, &text, app.pixels);
     }
 
     /// Flushes the canvas and text to the terminal, mapping colours to
     /// xterm-256 when there is no truecolor.
-    fn finish(&self, frame: &mut Frame, cv: &Canvas, text: &[Text]) {
+    fn finish(&self, frame: &mut Frame, cv: &Canvas, text: &[Text], pixels: Pixels) {
         let area = frame.area();
         let buf = frame.buffer_mut();
-        cv.flush(buf, area);
+        cv.flush(buf, area, pixels);
         write_text(buf, area, cv, text);
         if !self.truecolor {
             for y in area.top()..area.bottom() {
