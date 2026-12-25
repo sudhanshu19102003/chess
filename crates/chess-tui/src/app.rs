@@ -306,6 +306,18 @@ pub struct Promotion {
     pub choice: usize,
 }
 
+/// A row of the settings panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preference {
+    /// How finely the pieces are drawn.
+    Pieces,
+    AutoFlip,
+}
+
+impl Preference {
+    pub const ALL: [Preference; 2] = [Preference::Pieces, Preference::AutoFlip];
+}
+
 pub struct App {
     pub screen: Screen,
     /// The mode chosen, or highlighted on the home screen.
@@ -339,6 +351,8 @@ pub struct App {
     /// The user chose to play in a window bigger than the layout needs
     /// instead of zooming in.
     pub play_anyway: bool,
+    /// The settings panel is open, on this row.
+    pub settings: Option<Preference>,
     pub lobby: Lobby,
     /// A peer-to-peer game in progress.
     pub online: Option<Online>,
@@ -417,6 +431,7 @@ impl App {
             pixels: Pixels::Half,
             size: layout::needed(),
             play_anyway: false,
+            settings: None,
             lobby: Lobby::Choose { pick: Pick::Host },
             online: None,
             requests: Vec::new(),
@@ -500,7 +515,7 @@ impl App {
     /// Whether the game-over pop-up shows: a moment after the game ended,
     /// unless Esc put it away.
     pub fn end_popup(&self, now: Instant) -> bool {
-        self.screen == Screen::Playing && !self.end_hidden && self.ended_at.is_some_and(|at| now >= at + END_PAUSE)
+        self.screen == Screen::Playing && !self.end_hidden && self.settings.is_none() && self.ended_at.is_some_and(|at| now >= at + END_PAUSE)
     }
 
     /// The pop-up's buttons: another game of the same kind, or home.
@@ -574,7 +589,7 @@ impl App {
             KeyCode::Char('r') => self.end_go(EndChoice::Home, now),
             KeyCode::Esc => self.end_hidden = true,
             KeyCode::Char('f') => self.flipped = !self.flipped,
-            KeyCode::Char('g') => self.pixels = self.pixels.next(),
+            KeyCode::Char('s') => self.settings = Some(Preference::Pieces),
             _ => {}
         }
     }
@@ -1107,6 +1122,9 @@ impl App {
             }
             return;
         }
+        if let Some(row) = self.settings {
+            return self.on_settings_key(key.code, row, now);
+        }
         match self.screen {
             Screen::Home => return self.on_home_key(key.code, now),
             Screen::Lobby => return self.on_lobby_key(key.code),
@@ -1117,7 +1135,6 @@ impl App {
                     KeyCode::Esc => self.go_home(now),
                     KeyCode::Char('f') => self.flipped = !self.flipped,
                     KeyCode::Char('a') if self.local() => self.toggle_auto_flip(now),
-                    KeyCode::Char('g') => self.pixels = self.pixels.next(),
                     _ => {}
                 }
                 return;
@@ -1142,7 +1159,7 @@ impl App {
             }
             KeyCode::Char('f') => self.flipped = !self.flipped,
             KeyCode::Char('a') if self.local() => self.toggle_auto_flip(now),
-            KeyCode::Char('g') => self.pixels = self.pixels.next(),
+            KeyCode::Char('s') => self.settings = Some(Preference::Pieces),
             KeyCode::Char('r') => self.leave(now),
             KeyCode::Char('d') => self.draw(now),
             KeyCode::Char('x') => self.resign(now),
@@ -1169,6 +1186,24 @@ impl App {
 
     /// Up and down choose the mode, left and right (or T) the time control,
     /// Enter starts the countdown.
+    /// The settings panel: up and down choose a row, left, right and Enter
+    /// change it, Esc closes.
+    fn on_settings_key(&mut self, code: KeyCode, row: Preference, now: Instant) {
+        match (code, row) {
+            (KeyCode::Esc | KeyCode::Char('s'), _) => self.settings = None,
+            (KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::Char('k' | 'j'), _) => {
+                self.settings = Preference::ALL.into_iter().find(|&p| p != row);
+            }
+            (KeyCode::Right | KeyCode::Enter | KeyCode::Char('l' | ' '), Preference::Pieces) => self.pixels = self.pixels.next(),
+            // One back is two on, of three.
+            (KeyCode::Left | KeyCode::Char('h'), Preference::Pieces) => self.pixels = self.pixels.next().next(),
+            (KeyCode::Left | KeyCode::Right | KeyCode::Enter | KeyCode::Char('h' | 'l' | ' '), Preference::AutoFlip) => {
+                self.toggle_auto_flip(now);
+            }
+            _ => {}
+        }
+    }
+
     fn on_home_key(&mut self, code: KeyCode, now: Instant) {
         let i = Mode::ALL.iter().position(|&m| m == self.mode).unwrap_or(0) as i32;
         let n = Mode::ALL.len() as i32;
@@ -1180,6 +1215,7 @@ impl App {
                 self.clock = Clock::new((self.clock.preset + 1) % presets);
             }
             KeyCode::Left | KeyCode::Char('h') => self.clock = Clock::new((self.clock.preset + presets - 1) % presets),
+            KeyCode::Char('s') => self.settings = Some(Preference::Pieces),
             KeyCode::Char('a') if self.mode == Mode::Offline => self.auto_flip = !self.auto_flip,
             KeyCode::Enter | KeyCode::Char(' ') if self.mode == Mode::PeerToPeer => {
                 self.screen = Screen::Lobby;
@@ -1600,6 +1636,15 @@ impl App {
             return;
         }
         let (col, row) = (ev.column as i32, ev.row as i32);
+        if self.settings.is_some() {
+            if ev.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some((pref, next)) = panel::settings_hit(self, col, row)
+            {
+                self.settings = Some(pref);
+                self.on_settings_key(if next { KeyCode::Right } else { KeyCode::Left }, pref, now);
+            }
+            return;
+        }
         match self.screen {
             Screen::Home | Screen::Lobby | Screen::Setup => {
                 if ev.kind == MouseEventKind::Down(MouseButton::Left) {

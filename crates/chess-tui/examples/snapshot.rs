@@ -232,6 +232,14 @@ fn main() {
                 app.on_key(KeyEvent::from(k), now);
             }
         }
+        "settings" | "gamesettings" => {
+            app.settings = Some(chess_tui::app::Preference::Pieces);
+            if scene == "settings" {
+                app.screen = Screen::Home;
+            } else {
+                now = play(&mut app, t0, &["e2e4", "e7e5", "g1f3", "b8c6"]) + Duration::from_secs(3);
+            }
+        }
         "countdown" => app.screen = Screen::Countdown { go: now + Duration::from_millis(2300) },
         "captures" => {
             // A game with several captures each way.

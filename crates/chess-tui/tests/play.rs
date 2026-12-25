@@ -774,3 +774,46 @@ fn a_finished_game_can_be_stepped_through_and_resumed() {
     assert_eq!((app.history.len(), app.over(), app.review), (2, false, None));
     assert!(app.play_uci("d2d4", later));
 }
+
+#[test]
+fn the_settings_panel_changes_pieces_and_auto_flip() {
+    use chess_tui::app::Preference;
+    use chess_tui::terminal::Pixels;
+    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    // From the home screen and in a game alike.
+    for mut app in [App::new(Instant::now()), game()] {
+        press(&mut app, KeyCode::Char('g'));
+        assert_eq!(app.pixels, Pixels::Half, "g does nothing now");
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.settings, Some(Preference::Pieces));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.pixels, Pixels::Octant);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.pixels, Pixels::Half);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.auto_flip);
+        // A click on the value's right half steps it on.
+        let (cols, rows) = app.size;
+        let at = (0..rows).flat_map(|r| (0..cols).rev().map(move |c| (c, r)));
+        let (column, row) = at.into_iter().find(|&(c, r)| chess_tui::panel::settings_hit(&app, c as i32, r as i32).is_some()).unwrap();
+        let click = MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column, row, modifiers: KeyModifiers::NONE };
+        app.on_mouse(click, Instant::now());
+        assert_eq!((app.settings, app.pixels), (Some(Preference::Pieces), Pixels::Octant));
+        let screen = app.screen;
+        press(&mut app, KeyCode::Esc);
+        assert_eq!((app.settings, app.screen), (None, screen));
+        assert!(app.history.is_empty() && app.selected.is_none());
+    }
+}
+
+#[test]
+fn settings_wait_in_front_of_the_result() {
+    let t0 = Instant::now();
+    let mut app = mated(t0);
+    let later = t0 + std::time::Duration::from_secs(5);
+    app.on_key(KeyEvent::from(KeyCode::Char('s')), later);
+    assert!(app.settings.is_some() && !app.end_popup(later));
+    app.on_key(KeyEvent::from(KeyCode::Esc), later);
+    assert!(app.end_popup(later));
+}

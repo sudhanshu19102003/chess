@@ -156,7 +156,7 @@ once). Games online never show it, since it would be engine help.
 | `?` | against the computer: hint, the piece to move; again: where to |
 | `f` | flip the board |
 | `a` | auto flip on or off (two players offline; on by default: after each move the board turns to the side to move) |
-| `g` | how finely the pieces are drawn: octants, sextants or half blocks |
+| `s` | settings (also on the home screen): how finely the pieces are drawn, and auto flip |
 | `p` | pause the clock (offline, and on your own turn against the computer) |
 | ←→ ↑↓ | after a game (Esc closes the result): step through the moves, or jump to the start or end; against the computer, `u` plays on from the position shown |
 | `n` | after a game: play again (online, ask for a rematch) |
@@ -176,8 +176,8 @@ starts, and uses the best it knows of:
 | nearly as fine (Unicode 13 "sextants") | Windows Terminal, VS Code 1.108+, Alacritty, Konsole 22.04+, Zed 1.14+, WezTerm, older kitty, foot and VTE |
 | smaller, drawn by hand (half blocks) | everything else, including Terminal.app, iTerm2, the old Windows console, and anything inside tmux or Herdr |
 
-If pieces show as boxes or question marks, or could look better, press `g` to
-switch, or set `CHESS_PIXELS=octant|sextant|half`. To report it, include what
+If pieces show as boxes or question marks, or could look better, press `s` and
+change PIECES, or set `CHESS_PIXELS=octant|sextant|half`. To report it, include what
 `chess-tui --terminal` prints. (In Windows Terminal before
 1.25 the characters come from the font; its default, Cascadia Mono, has them.)
 Colours are 24-bit where the terminal has them, including over SSH if it

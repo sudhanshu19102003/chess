@@ -9,7 +9,7 @@ use chess_net::Via;
 use chess_verify::Signal;
 use chess_net::connect::Stage;
 
-use crate::app::{self, App, EndChoice, EngineStatus, Lobby, Mode, MoveRecord, Pick, Screen, Setting};
+use crate::app::{self, App, EndChoice, EngineStatus, Lobby, Mode, MoveRecord, Pick, Preference, Screen, Setting};
 use crate::canvas::{Canvas, Rgb, hash, rgb};
 use crate::clock;
 use crate::engine;
@@ -335,6 +335,10 @@ pub fn home(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, w: i32, h: i32, now
         centred(out, x, HOME_W, y + 5, "play the computer", TEXT_DIM);
         return setup(cv, out, app, x, y, t);
     }
+    if app.settings.is_some() {
+        centred(out, x, HOME_W, y + 5, "settings", TEXT_DIM);
+        return settings_rows(out, app, x, y + HOME_SETTINGS_ROW, HOME_W);
+    }
     centred(out, x, HOME_W, y + 5, "choose a game", TEXT_DIM);
 
     // The chosen button glows brighter and dimmer, like an arcade "press start".
@@ -351,8 +355,68 @@ pub fn home(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, w: i32, h: i32, now
             centred(out, x, HOME_W, y + 25, line, TEXT_DIM);
         }
     }
-    let help = keys(&[("↑↓", "mode"), ("←→", "time"), ("ENTER", "start"), ("Q", "quit")]);
+    let help = keys(&[("↑↓", "mode"), ("←→", "time"), ("ENTER", "start"), ("S", "settings"), ("Q", "quit")]);
     centred_spans(out, x, HOME_W, y + HOME_H - 4, &help);
+}
+
+/// The settings pop-up over the board, in cells.
+const SETTINGS_W: i32 = 46;
+const SETTINGS_H: i32 = 12;
+/// Where the settings start in the home box.
+const HOME_SETTINGS_ROW: i32 = 13;
+
+fn settings_origin(g: &BoardGeom) -> (i32, i32) {
+    (g.x + (g.outer() - SETTINGS_W) / 2, (g.y + g.outer() / 2) / 2 - SETTINGS_H / 2)
+}
+
+fn preference_spans(app: &App, pref: Preference) -> Spans {
+    let (name, value) = match pref {
+        Preference::Pieces => ("PIECES  ", app.pixels.name()),
+        Preference::AutoFlip => ("AUTO FLIP  ", if app.auto_flip { "on" } else { "off" }),
+    };
+    choice_spans(name, value.into(), app.settings == Some(pref))
+}
+
+/// The settings, a row every other line from `y`, what the chosen one does,
+/// and the keys.
+fn settings_rows(out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i32) {
+    for (i, pref) in Preference::ALL.into_iter().enumerate() {
+        centred_spans(out, x, w, y + 2 * i as i32, &preference_spans(app, pref));
+    }
+    let about = match app.settings {
+        Some(Preference::AutoFlip) => "two players: turn the board after each move",
+        _ => "boxes or gaps in the pieces? try another",
+    };
+    centred(out, x, w, y + 4, about, TEXT_DIM);
+    centred_spans(out, x, w, y + 6, &keys(&[("↑↓", "choose"), ("←→", "change"), ("ESC", "close")]));
+}
+
+/// The settings over the board, during a game.
+pub fn settings_popup(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom) {
+    let k = cv.scale();
+    cv.blend_rect((g.x + g.f) * k, (g.y + g.f) * k, 8 * g.s * k, 8 * g.s * k, SHADOW, 0.35);
+    let (x, y) = settings_origin(g);
+    bevel_box(cv, x, y, SETTINGS_W, SETTINGS_H, None);
+    centred(out, x, SETTINGS_W, y + 1, "SETTINGS", AMBER);
+    settings_rows(out, app, x, y + 3, SETTINGS_W);
+}
+
+/// The setting under a cell, and whether a click there means the next value
+/// (its right half) or the previous.
+pub fn settings_hit(app: &App, col: i32, row: i32) -> Option<(Preference, bool)> {
+    let (w, h) = (app.size.0 as i32, app.size.1 as i32);
+    let (x, y, bw) = if app.screen == Screen::Home {
+        let (x, y) = home_origin(w, h);
+        (x, y + HOME_SETTINGS_ROW, HOME_W)
+    } else {
+        let (x, y) = settings_origin(&layout::compute(w, h)?.g);
+        (x, y + 3, SETTINGS_W)
+    };
+    Preference::ALL.into_iter().enumerate().find_map(|(i, pref)| {
+        let len: i32 = preference_spans(app, pref).iter().map(|(s, _, _)| s.chars().count() as i32).sum();
+        let start = x + (bw - len) / 2;
+        (row == y + 2 * i as i32 && (start..start + len).contains(&col)).then_some((pref, col >= start + len / 2))
+    })
 }
 
 /// One menu button with an emoji before its label, glowing when chosen.
@@ -421,7 +485,11 @@ fn setting_spans(app: &App, setting: Setting) -> Spans {
         Setting::Colour => ("PLAY AS  ", app.setup.colour.name().to_string()),
         _ => ("TIME  ", time_control(app)),
     };
-    let focus = app.setup.focus == setting;
+    choice_spans(name, value, app.setup.focus == setting)
+}
+
+/// A named value between arrows, lit when it is the row being changed.
+fn choice_spans(name: &str, value: String, focus: bool) -> Spans {
     let arrows = if focus { AMBER } else { TEXT_FAINT };
     vec![
         (name.into(), TEXT_DIM, false),
@@ -1064,7 +1132,7 @@ fn help_lines(app: &App, w: i32) -> Vec<Spans> {
         return vec![keys(&[("↑↓", "choose"), ("ENTER", "play"), ("ESC", "cancel")])];
     }
     if app.over() {
-        let step = keys(&[("←→", "step through"), ("↑↓", "start/end"), ("F", "flip")]);
+        let step = keys(&[("←→", "step"), ("↑↓", "start/end"), ("F", "flip"), ("S", "settings")]);
         let rest = [("U", "play from here"), ("ESC", "result"), ("R", if online { "leave" } else { "menu" }), ("Q", "quit")];
         return vec![step, keys(&rest[!versus as usize..])];
     }
@@ -1080,7 +1148,7 @@ fn help_lines(app: &App, w: i32) -> Vec<Spans> {
         ("ESC", "cancel"),
         ("F", "flip"),
         ("A", if app.auto_flip { "auto flip: on" } else { "auto flip: off" }),
-        ("G", "hi-res"),
+        ("S", "settings"),
         ("P", "pause"),
         ("R", if online { "leave" } else { "menu" }),
         ("Q", "quit"),

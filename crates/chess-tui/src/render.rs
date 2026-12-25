@@ -119,7 +119,7 @@ impl Renderer {
             move_hints(&mut cv, app, &gk);
         }
         self.draw_pieces(&mut cv, app, &gk, now, t);
-        if app.promotion.is_none() && !app.end_popup(now) {
+        if app.promotion.is_none() && app.settings.is_none() && !app.end_popup(now) {
             badges(&mut text, app, &g);
         }
         let mut cursor_sq = app.cursor;
@@ -135,6 +135,9 @@ impl Renderer {
         if app.screen == Screen::Playing {
             if !app.over() {
                 cursor(&mut cv, &gk, cursor_sq, app.flipped, t);
+            }
+            if app.settings.is_some() {
+                panel::settings_popup(&mut cv, &mut text, app, &g);
             }
             if app.end_popup(now) {
                 panel::end_popup(&mut cv, &mut text, app, &g, now);
