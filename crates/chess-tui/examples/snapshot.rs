@@ -209,6 +209,29 @@ fn main() {
                 app.history[i].rating = Some(r);
             }
         }
+        "hint" | "review" => {
+            use chess_tui::{app::Judged, engine::Score, rating::Rating};
+            use ratatui::crossterm::event::{KeyCode, KeyEvent};
+            let moves = ["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"];
+            let review = scene == "review";
+            now = play(&mut app, t0, if review { &moves } else { &moves[..5] }) + Duration::from_secs(3);
+            // As if against the computer, which hints need.
+            let human = if review { chess_core::Color::White } else { chess_core::Color::Black };
+            app.versus = Some(chess_tui::app::Versus { human, level: 3, asked: None, asks: 0, error: None });
+            app.tick(now);
+            app.judged = [("e2e4", 25), ("e7e5", 25), ("g1f3", 25), ("g8f6", 0), ("d2d3", 5), ("d8e7", -40), ("h5f7", 9999), ("", 9999)]
+                .map(|(best, cp)| Judged { score: Some(Score::Cp(cp)), second: None, best: best.into() })[..=app.history.len()]
+                .to_vec();
+            app.score = app.judged.last().and_then(|j| j.score);
+            let keys = if review { [KeyCode::Esc, KeyCode::Left] } else { [KeyCode::Char('?'); 2] };
+            if review {
+                app.history[5].rating = Some(Rating::Blunder);
+                now += Duration::from_secs(2);
+            }
+            for k in keys {
+                app.on_key(KeyEvent::from(k), now);
+            }
+        }
         "countdown" => app.screen = Screen::Countdown { go: now + Duration::from_millis(2300) },
         "captures" => {
             // A game with several captures each way.

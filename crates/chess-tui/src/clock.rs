@@ -134,6 +134,14 @@ impl Clock {
         self.running = Some((mover.opponent(), now));
     }
 
+    /// Moves were taken back: `side` to move, with the times of that moment.
+    pub fn rewind(&mut self, left: [Duration; 2], side: Side, now: Instant) {
+        self.left = left;
+        self.running = Some((side, now));
+        self.paused = None;
+        self.flagged = None;
+    }
+
     /// The game is over: stop both clocks for good.
     pub fn halt(&mut self, now: Instant) {
         self.stop(now);

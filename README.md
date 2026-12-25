@@ -152,10 +152,13 @@ once). Games online never show it, since it would be engine help.
 | mouse | click or drag pieces, click buttons |
 | `d` | offer a draw, or accept the other player's |
 | `x` twice | resign |
+| `u` | against the computer: undo, back to your last turn |
+| `?` | against the computer: hint, the piece to move; again: where to |
 | `f` | flip the board |
 | `a` | auto flip on or off (two players offline; on by default: after each move the board turns to the side to move) |
 | `g` | how finely the pieces are drawn: octants, sextants or half blocks |
 | `p` | pause the clock (offline, and on your own turn against the computer) |
+| ←→ ↑↓ | after a game (Esc closes the result): step through the moves, or jump to the start or end; against the computer, `u` plays on from the position shown |
 | `n` | after a game: play again (online, ask for a rematch) |
 | `r` | back to the home screen (twice in an unfinished online game) |
 | `q` | quit |

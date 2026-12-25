@@ -91,10 +91,12 @@ fn main() -> std::io::Result<()> {
             }
             let now = Instant::now();
             app.tick(now);
-            for request in app.judge_requests.drain(..) {
+            for request in std::mem::take(&mut app.judge_requests) {
                 // Only VS COMPUTER downloads Stockfish; without it, no bar.
                 if engine::installed().is_some() {
                     judge.request(request);
+                } else {
+                    app.on_judge(engine::Event::Failed("Stockfish is not installed".into()));
                 }
             }
             for request in app.requests.drain(..) {

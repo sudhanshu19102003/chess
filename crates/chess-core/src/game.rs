@@ -63,6 +63,17 @@ impl Game {
         &self.moves
     }
 
+    /// The position after `ply` moves; 0 is the start.
+    pub fn position_at(&self, ply: usize) -> &Position {
+        &self.positions[ply]
+    }
+
+    /// Takes back every move after the first `ply`.
+    pub fn rewind(&mut self, ply: usize) {
+        self.moves.truncate(ply);
+        self.positions.truncate(ply + 1);
+    }
+
     /// Plays `mv` if it is legal and the game is not over.
     pub fn play(&mut self, mv: Move) -> bool {
         if self.outcome().is_some() {

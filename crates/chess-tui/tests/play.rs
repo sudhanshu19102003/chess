@@ -588,3 +588,189 @@ fn a_judge_failure_hides_the_bar_and_moves_on() {
     app.tick(now);
     assert_eq!(app.judge_requests.len(), 1, "asked again");
 }
+
+/// Plays `uci` for whichever side is to move; the computer's moves come as
+/// its engine's answers.
+fn either(app: &mut App, uci: &str, now: Instant) {
+    let n = app.history.len();
+    if app.me() == Some(app.to_move()) {
+        app.play_uci(uci, now);
+    } else {
+        app.versus.as_mut().unwrap().asked = Some(99);
+        app.on_engine(chess_tui::engine::Event::Move { id: 99, uci: uci.into() }, now);
+    }
+    assert_eq!(app.history.len(), n + 1, "{uci}");
+}
+
+/// Fool's mate by the computer, over at the time returned.
+fn mated_by_the_computer() -> (App, Instant) {
+    let (mut app, go) = versus(0);
+    for uci in ["f2f3", "e7e5", "g2g4", "d8h4"] {
+        either(&mut app, uci, go);
+    }
+    app.tick(go);
+    assert!(app.over());
+    (app, go)
+}
+
+#[test]
+fn undo_takes_back_a_move_and_its_time() {
+    use std::time::Duration;
+    let (mut app, go) = versus(0);
+    let key = |app: &mut App, c: char, at: Instant| app.on_key(KeyEvent::from(KeyCode::Char(c)), at);
+    key(&mut app, 'u', go);
+    assert!(app.history.is_empty(), "nothing to undo");
+    for (uci, secs) in [("e2e4", 5), ("e7e5", 15), ("g1f3", 35), ("b8c6", 40)] {
+        either(&mut app, uci, go + Duration::from_secs(secs));
+    }
+    let at = go + Duration::from_secs(60);
+    key(&mut app, 'u', at);
+    assert_eq!((app.history.len(), app.to_move()), (2, Color::White));
+    assert_eq!(app.last_move, Some((sq("e7"), sq("e5"))));
+    // The times as they were when 2. Nf3 was made.
+    assert_eq!(app.clock.remaining(Color::White, at), Duration::from_secs(575));
+    assert_eq!(app.clock.remaining(Color::Black, at), Duration::from_secs(590));
+    assert_eq!(app.clock.running(), Some(Color::White));
+    // A finished game goes on, from the pop-up too.
+    let (mut app, go) = mated_by_the_computer();
+    let popup = go + Duration::from_secs(5);
+    assert!(app.end_popup(popup));
+    key(&mut app, 'u', popup);
+    assert!(!app.over() && !app.end_popup(popup));
+    assert_eq!(app.history.len(), 2);
+    assert!(app.play_uci("d2d4", popup));
+}
+
+#[test]
+fn two_players_get_no_undo_or_hint() {
+    let mut app = game();
+    assert!(app.play_uci("e2e4", Instant::now()));
+    press(&mut app, KeyCode::Char('u'));
+    press(&mut app, KeyCode::Char('?'));
+    assert_eq!((app.history.len(), app.hint), (1, 0));
+    // Nor after the game, though it can be stepped through.
+    let t0 = Instant::now();
+    let mut app = mated(t0);
+    let later = t0 + std::time::Duration::from_secs(5);
+    for code in [KeyCode::Char('u'), KeyCode::Esc, KeyCode::Left, KeyCode::Char('u')] {
+        app.on_key(KeyEvent::from(code), later);
+    }
+    assert_eq!((app.history.len(), app.shown_ply(), app.over()), (4, 3, true));
+}
+
+#[test]
+fn undo_against_the_computer_returns_to_the_players_turn() {
+    use chess_tui::engine::{Event, Request};
+    let (mut app, go) = versus(0);
+    let think = |app: &mut App, at: Instant| {
+        app.tick(at);
+        app.engine_requests.drain(..).find_map(|r| match r { Request::Think(t) => Some(t), _ => None })
+    };
+    let undo = |app: &mut App, at: Instant| app.on_key(KeyEvent::from(KeyCode::Char('u')), at);
+    let later = go + std::time::Duration::from_secs(1);
+    // While it thinks: only the player's move comes back.
+    assert!(app.play_uci("e2e4", go));
+    let stale = think(&mut app, later).unwrap().id;
+    undo(&mut app, later);
+    assert!(app.engine_requests.contains(&Request::Stop));
+    assert!(app.history.is_empty());
+    app.on_engine(Event::Move { id: stale, uci: "e7e5".into() }, later);
+    assert!(app.history.is_empty(), "a late answer is dropped");
+    // After its reply: both moves.
+    assert!(app.play_uci("d2d4", later));
+    let id = think(&mut app, later + std::time::Duration::from_secs(1)).unwrap().id;
+    app.on_engine(Event::Move { id, uci: "d7d5".into() }, later);
+    undo(&mut app, later);
+    assert_eq!((app.history.len(), app.to_move()), (0, Color::White));
+
+    // As Black, the computer's opening move stays.
+    let (mut app, go) = versus(1);
+    let id = think(&mut app, go).unwrap().id;
+    app.on_engine(Event::Move { id, uci: "e2e4".into() }, go);
+    undo(&mut app, go);
+    assert_eq!(app.history.len(), 1);
+}
+
+#[test]
+fn undo_drops_the_judges_late_answer() {
+    use chess_tui::engine::{Event, Request, Score, Think};
+    let (mut app, now) = versus(0);
+    let first = app.judge_requests.drain(..).next();
+    let ask = |app: &mut App| {
+        app.tick(now);
+        match app.judge_requests.drain(..).next_back() { Some(Request::Think(t)) => t, other => panic!("{other:?}") }
+    };
+    let answer = |app: &mut App, id, cp, best: &str| {
+        app.on_judge(Event::Score { id, line: 1, score: Score::Cp(cp) });
+        app.on_judge(Event::Move { id, uci: best.into() });
+    };
+    let Some(Request::Think(Think { id, .. })) = first else { panic!() };
+    answer(&mut app, id, 20, "e2e4");
+    assert!(app.play_uci("g2g4", now));
+    let stale = ask(&mut app).id;
+    press(&mut app, KeyCode::Char('u'));
+    assert_eq!(app.score, Some(Score::Cp(20)));
+    assert!(app.play_uci("e2e4", now));
+    let think = ask(&mut app);
+    assert_eq!(think.moves, ["e2e4"]);
+    answer(&mut app, stale, 900, "d7d5");
+    assert_eq!(app.score, Some(Score::Cp(20)));
+    answer(&mut app, think.id, -25, "e7e5");
+    assert_eq!(app.score, Some(Score::Cp(25)));
+    assert_eq!(app.history[0].rating, None);
+}
+
+#[test]
+fn a_hint_shows_the_piece_and_then_the_square() {
+    use chess_tui::engine::Event;
+    let (mut app, go) = versus(0);
+    press(&mut app, KeyCode::Char('?'));
+    assert!(app.hint_squares().is_empty());
+    assert_eq!(app.hint_line().unwrap(), "looking for a hint…");
+    app.on_judge(Event::Move { id: 0, uci: "g1f3".into() });
+    assert_eq!(app.hint_squares(), [sq("g1")]);
+    assert!(app.hint_line().unwrap().contains("knight on g1"));
+    press(&mut app, KeyCode::Char('?'));
+    assert_eq!(app.hint_squares(), [sq("g1"), sq("f3")]);
+    assert_eq!(app.hint_line().unwrap(), "hint: Nf3");
+    either(&mut app, "e2e4", go);
+    assert_eq!(app.hint_line(), None, "the hint was for the last position");
+    press(&mut app, KeyCode::Char('?'));
+    assert_eq!(app.hint, 0, "not on the computer's turn");
+    either(&mut app, "e7e5", go);
+    // Without an answer it says so.
+    for _ in 0..2 {
+        app.tick(go);
+        app.on_judge(Event::Failed("gone".into()));
+    }
+    press(&mut app, KeyCode::Char('?'));
+    assert!(app.hint_line().unwrap().contains("no hint"));
+}
+
+#[test]
+fn a_finished_game_can_be_stepped_through_and_resumed() {
+    use chess_tui::app::Judged;
+    let (mut app, t0) = mated_by_the_computer();
+    app.judged = ["e2e4", "e7e5", "d2d4", "d8h4", ""].map(|b| Judged { score: None, second: None, best: b.into() }).into();
+    let later = t0 + std::time::Duration::from_secs(5);
+    let key = |app: &mut App, code| app.on_key(KeyEvent::from(code), later);
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.shown_ply(), 4, "already at the end");
+    assert_eq!(app.review_line().unwrap(), "the best move");
+    key(&mut app, KeyCode::Left);
+    assert_eq!(app.shown_ply(), 3);
+    assert_eq!(app.piece_at(sq("d8")).unwrap().kind, Kind::Queen);
+    assert_eq!(app.last_move, Some((sq("g2"), sq("g4"))));
+    assert_eq!(app.review_line().unwrap(), "best was d4");
+    key(&mut app, KeyCode::Up);
+    key(&mut app, KeyCode::Left);
+    assert_eq!((app.shown_ply(), app.last_move, app.review_line()), (0, None, None));
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.history.len(), 4, "looking changes nothing");
+    // Play on from before 2. g4.
+    key(&mut app, KeyCode::Char('u'));
+    assert_eq!((app.history.len(), app.over(), app.review), (2, false, None));
+    assert!(app.play_uci("d2d4", later));
+}

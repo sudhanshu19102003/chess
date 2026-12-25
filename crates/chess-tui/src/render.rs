@@ -133,7 +133,9 @@ impl Renderer {
             }
         }
         if app.screen == Screen::Playing {
-            cursor(&mut cv, &gk, cursor_sq, app.flipped, t);
+            if !app.over() {
+                cursor(&mut cv, &gk, cursor_sq, app.flipped, t);
+            }
             if app.end_popup(now) {
                 panel::end_popup(&mut cv, &mut text, app, &g, now);
             }
@@ -310,7 +312,7 @@ impl Renderer {
 /// coordinate labels.
 fn board_overlays(cv: &mut Canvas, text: &mut Vec<Text>, app: &App, g: &BoardGeom) {
     let s = g.s;
-    let pos = app.game.position();
+    let pos = app.shown();
     if let Some((a, b)) = app.last_move {
         for sq in [a, b] {
             let (x, y) = g.square_px(sq, app.flipped);
@@ -328,6 +330,11 @@ fn board_overlays(cv: &mut Canvas, text: &mut Vec<Text>, app: &App, g: &BoardGeo
                 cv.blend(x + i, y + j, CHECK, 0.9 * (1.0 - smoothstep(0.1, 1.0, d)));
             }
         }
+    }
+    for sq in app.hint_squares() {
+        let (x, y) = g.square_px(sq, app.flipped);
+        cv.blend_rect(x, y, s, s, HINT, 0.40);
+        ring(cv, x, y, s, s, HINT, 0.9);
     }
     if let Some(sq) = app.lifted() {
         let (x, y) = g.square_px(sq, app.flipped);
@@ -441,7 +448,7 @@ fn cursor(cv: &mut Canvas, g: &BoardGeom, sq: Square, flipped: bool, t: f32) {
 /// move is soon followed by the reply), each on the corner of its square.
 fn badges(text: &mut Vec<Text>, app: &App, g: &BoardGeom) {
     let last = app.last_move.map(|(_, to)| to);
-    for (i, (m, mv)) in app.history.iter().zip(app.game.moves()).rev().take(2).enumerate() {
+    for (i, (m, mv)) in app.history.iter().zip(app.game.moves()).take(app.shown_ply()).rev().take(2).enumerate() {
         // Gone if the reply took the piece.
         if let Some(r) = m.rating
             && (i == 0 || Some(mv.to) != last)

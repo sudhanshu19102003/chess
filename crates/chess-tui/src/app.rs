@@ -226,6 +226,8 @@ pub struct MoveRecord {
     pub piece: Piece,
     pub san: String,
     pub captured: Option<Piece>,
+    /// White's and Black's time as the move was made, for taking it back.
+    pub left: [Duration; 2],
     /// Filled in once the judge has seen the position after it.
     pub rating: Option<Rating>,
 }
@@ -376,6 +378,13 @@ pub struct App {
     pub judged: Vec<Judged>,
     /// The judge is looking at the next one.
     pub judging: bool,
+    /// Searches the judge was asked for; the last one's id is one less.
+    pub judge_asks: u64,
+    /// How much of a hint was asked for in this position: 1, which piece to
+    /// move; 2, where to.
+    pub hint: u8,
+    /// After the game, the number of moves shown while stepping through it.
+    pub review: Option<usize>,
     /// For the judge, taken by the main loop.
     pub judge_requests: Vec<engine::Request>,
     /// When this client saw the game end, for the pop-up and its confetti.
@@ -428,6 +437,9 @@ impl App {
             second: None,
             judged: Vec::new(),
             judging: false,
+            judge_asks: 0,
+            hint: 0,
+            review: None,
             judge_requests: Vec::new(),
             ended_at: None,
             end_choice: EndChoice::NewGame,
@@ -444,7 +456,18 @@ impl App {
     }
 
     pub fn piece_at(&self, sq: Square) -> Option<Piece> {
-        self.game.position().piece_at(sq)
+        self.shown().piece_at(sq)
+    }
+
+    /// How many moves the board shows: all, except when stepping through a
+    /// finished game.
+    pub fn shown_ply(&self) -> usize {
+        self.review.unwrap_or(self.game.moves().len())
+    }
+
+    /// The position on the board.
+    pub fn shown(&self) -> &Position {
+        self.game.position_at(self.shown_ply())
     }
 
     pub fn to_move(&self) -> Side {
@@ -547,6 +570,7 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Char(' ') => self.end_go(self.end_choice, now),
             KeyCode::Char('n') => self.end_go(EndChoice::NewGame, now),
+            KeyCode::Char('u') => self.undo(now),
             KeyCode::Char('r') => self.end_go(EndChoice::Home, now),
             KeyCode::Esc => self.end_hidden = true,
             KeyCode::Char('f') => self.flipped = !self.flipped,
@@ -801,7 +825,7 @@ impl App {
         self.judging = true;
         self.second = None;
         self.judge_requests.push(engine::Request::Think(Think {
-            id: ply as u64,
+            id: self.judge_asks,
             new_game: ply == 0,
             moves: self.game.moves()[..ply].iter().map(|m| m.uci()).collect(),
             level: engine::LEVELS.len() - 1,
@@ -810,14 +834,15 @@ impl App {
             increment_ms: 0,
             lines: 2,
         }));
+        self.judge_asks += 1;
     }
 
     /// Something from the judge.
     pub fn on_judge(&mut self, event: engine::Event) {
-        let current = |id| self.judging && id == self.judged.len() as u64;
+        let current = |id| self.judging && id + 1 == self.judge_asks;
         match event {
             engine::Event::Score { id, line, score } if current(id) => {
-                let score = Some(if id % 2 == 0 { score } else { score.flipped() });
+                let score = Some(if self.judged.len().is_multiple_of(2) { score } else { score.flipped() });
                 if line == 1 {
                     self.score = score;
                 } else {
@@ -841,17 +866,85 @@ impl App {
         self.judged.push(Judged { score: self.score, second: self.second, best });
         let Some(i) = self.judged.len().checked_sub(2) else { return };
         let mv = self.game.moves()[i];
-        let before = self.game.moves()[..i].iter().try_fold(Position::starting(), |p, &m| p.play(m));
         let white = i % 2 == 0;
         let chance = |s: Score| if white { s.chance() } else { 1.0 - s.chance() };
         let (at, then) = (&self.judged[i], &self.judged[i + 1]);
-        if let (Some(before), Some(was), Some(now)) = (before, at.score, then.score) {
+        if let (Some(was), Some(now)) = (at.score, then.score) {
             let best = at.best == mv.uci();
             // What the mover had without this move.
             let other = if best { at.second } else { at.score };
             let replies = i > 0 && self.game.moves()[i - 1].to == mv.to;
-            self.history[i].rating = rating::rate(&before, mv, best, replies, chance(was), chance(now), other.map(chance));
+            self.history[i].rating = rating::rate(self.game.position_at(i), mv, best, replies, chance(was), chance(now), other.map(chance));
         }
+    }
+
+    /// `u`, against the computer only: takes back the last move or, when
+    /// stepping through a finished game, everything after the position
+    /// shown, back to the player's own turn, and plays on from there. The
+    /// clocks go back too.
+    fn undo(&mut self, now: Instant) {
+        let Some(me) = self.versus.as_ref().filter(|v| v.error.is_none()).map(|v| v.human) else { return };
+        let Some(last) = self.history.len().checked_sub(1) else { return };
+        let back = (0..=last.min(self.shown_ply())).rev().find(|&p| self.game.position_at(p).turn() == me);
+        let Some(ply) = back else { return };
+        if let Some(v) = &mut self.versus {
+            v.asked = None;
+            self.engine_requests.push(engine::Request::Stop);
+        }
+        self.clock.rewind(self.history[ply].left, self.game.position_at(ply).turn(), now);
+        self.game.rewind(ply);
+        self.history.truncate(ply);
+        // A search on a position that is gone is not waited for.
+        self.judging &= self.judged.len() <= ply;
+        self.judged.truncate(ply + 1);
+        self.score = self.judged.last().and_then(|j| j.score);
+        self.last_move = self.game.moves().last().map(|m| (m.from, m.to));
+        (self.slide, self.drag, self.selected, self.promotion, self.input) = (None, None, None, None, None);
+        (self.resigned, self.draw_offer, self.agreed_draw, self.resigning) = (None, None, false, None);
+        (self.review, self.hint, self.ended_at, self.end_hidden) = (None, 0, None, false);
+    }
+
+    /// After the game: shows the position after `ply` moves.
+    fn step_to(&mut self, ply: usize) {
+        let ply = ply.min(self.game.moves().len());
+        self.review = Some(ply);
+        self.slide = None;
+        self.last_move = ply.checked_sub(1).map(|i| self.game.moves()[i]).map(|m| (m.from, m.to));
+    }
+
+    /// The best move here, once the judge has found it.
+    fn best_at(&self, ply: usize) -> Option<Move> {
+        self.judged.get(ply).and_then(|j| Move::parse_uci(&j.best)).filter(|&mv| self.game.position_at(ply).is_legal(mv))
+    }
+
+    /// The squares a hint marks: the piece to move, then its target too.
+    pub fn hint_squares(&self) -> Vec<Square> {
+        let best = self.best_at(self.game.moves().len());
+        best.map(|mv| [mv.from, mv.to]).into_iter().flatten().take(self.hint as usize).collect()
+    }
+
+    /// The hint in words.
+    pub fn hint_line(&self) -> Option<String> {
+        let ply = self.game.moves().len();
+        let pos = self.game.position();
+        Some(match (self.hint, self.best_at(ply)) {
+            (0, _) => return None,
+            (_, None) if self.judged.len() > ply => "no hint: Stockfish did not answer".into(),
+            (_, None) => "looking for a hint…".into(),
+            (1, Some(mv)) => {
+                let kind = pos.piece_at(mv.from).map_or(String::new(), |p| format!("{:?}", p.kind).to_lowercase());
+                format!("hint: move the {kind} on {} (? again: where)", chess_core::name(mv.from))
+            }
+            (_, Some(mv)) => format!("hint: {}", pos.san(mv)),
+        })
+    }
+
+    /// While stepping through a game: how the move just shown compares with
+    /// the best one.
+    pub fn review_line(&self) -> Option<String> {
+        let i = self.review?.checked_sub(1)?;
+        let best = self.best_at(i)?;
+        Some(if best == self.game.moves()[i] { "the best move".into() } else { format!("best was {}", self.game.position_at(i).san(best)) })
     }
 
     /// Something from the engine.
@@ -1053,6 +1146,12 @@ impl App {
             KeyCode::Char('r') => self.leave(now),
             KeyCode::Char('d') => self.draw(now),
             KeyCode::Char('x') => self.resign(now),
+            KeyCode::Char('u') => self.undo(now),
+            KeyCode::Char('?') if self.versus.is_some() && self.can_move() => self.hint = (self.hint + 1).min(2),
+            KeyCode::Left | KeyCode::Char('h') if self.over() => self.step_to(self.shown_ply().saturating_sub(1)),
+            KeyCode::Right | KeyCode::Char('l') if self.over() => self.step_to(self.shown_ply() + 1),
+            KeyCode::Up | KeyCode::Char('k') if self.over() => self.step_to(0),
+            KeyCode::Down | KeyCode::Char('j') if self.over() => self.step_to(usize::MAX),
             // Nobody can pause the other player's clock, and the computer's
             // runs while it thinks.
             KeyCode::Char('p') if self.online.is_none() && self.my_turn() => self.clock.toggle_pause(now),
@@ -1321,7 +1420,7 @@ impl App {
 
     /// The pieces `side` has captured, pawns first.
     pub fn captured_by(&self, side: Side) -> Vec<Piece> {
-        let mut taken: Vec<Piece> = self.history.iter().filter(|m| m.piece.color == side).filter_map(|m| m.captured).collect();
+        let mut taken: Vec<Piece> = self.history[..self.shown_ply()].iter().filter(|m| m.piece.color == side).filter_map(|m| m.captured).collect();
         taken.sort_by_key(|p| p.kind);
         taken
     }
@@ -1365,7 +1464,9 @@ impl App {
         if let Some((from, to)) = before.castling_rook(mv) {
             movers.extend(before.piece_at(from).map(|rook| (rook, from, to)));
         }
+        let left = [Side::White, Side::Black].map(|s| self.clock.remaining(s, now));
         self.clock.on_move(piece.color, now);
+        self.hint = 0;
         if self.draw_offer == Some(piece.color.opponent()) {
             self.draw_offer = None;
         }
@@ -1377,7 +1478,7 @@ impl App {
         if self.auto_flip && self.local() && !self.over() {
             self.flip_at = Some(now + SLIDE_TIME + FLIP_PAUSE);
         }
-        self.history.push(MoveRecord { piece, san: before.san(mv), captured: captured.map(|(p, _)| p), rating: None });
+        self.history.push(MoveRecord { piece, san: before.san(mv), captured: captured.map(|(p, _)| p), left, rating: None });
         true
     }
 

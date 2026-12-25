@@ -125,6 +125,7 @@ fn actions(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
         (Some(Signal::Resign), _) => "you resign as soon as their move arrives".to_string(),
         (Some(_), _) => "you accept as soon as their move arrives".to_string(),
         _ if armed => "press X or click again to resign".to_string(),
+        _ if app.hint > 0 => app.hint_line().unwrap_or_default(),
         (None, Some(by)) if by != actor => format!("{} offers a draw: D to accept", by.name()),
         (None, Some(_)) if app.online.is_some() => "they may accept on their turn".to_string(),
         (None, Some(by)) => format!("{} may accept on their turn", by.opponent().name()),
@@ -851,7 +852,7 @@ pub fn end_popup(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom,
         let (text, colour) = if chosen { (format!("▶ {label}"), AMBER_TOP) } else { (label.to_string(), TEXT) };
         centred(out, cx, END_BUTTON_W, cy + 1, &text, colour);
     }
-    centred_spans(out, x, END_W, y + END_H - 2, &keys(&[("ENTER", "go"), ("ESC", "see board")]));
+    centred_spans(out, x, END_W, y + END_H - 2, &keys(&[("ENTER", "go"), ("ESC", "review game")]));
 }
 
 /// Confetti falling over the board square at (`x`, `y`), `side` pixels
@@ -891,8 +892,12 @@ fn confetti(cv: &mut Canvas, x: i32, y: i32, side: i32, t: f32) {
 /// light part White's winning chances, with the rating at the leader's end.
 /// Only when the judge has rated the game.
 pub fn score_bar(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom) {
-    let Some(score) = app.score else { return };
-    let (white, label) = match app.result() {
+    // Stepping through a game shows each position's own rating.
+    let ply = app.shown_ply();
+    let end = ply == app.game.moves().len();
+    let score = if end { app.score } else { app.judged.get(ply).and_then(|j| j.score) };
+    let Some(score) = score else { return };
+    let (white, label) = match app.result().filter(|_| end) {
         Some((Some(Side::White), _)) => (1.0, "1-0".to_string()),
         Some((Some(Side::Black), _)) => (0.0, "0-1".to_string()),
         Some((None, _)) => (0.5, "½-½".to_string()),
@@ -1012,6 +1017,7 @@ fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
         };
         format!("{score}  {reason}")
     });
+    let result = app.review_line().or(result);
     let rows = (h - 3 - result.is_some() as i32).max(0) as usize;
     if app.history.is_empty() {
         let msg = "no moves yet";
@@ -1019,10 +1025,11 @@ fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
         return;
     }
     let pairs: Vec<&[MoveRecord]> = app.history.chunks(2).collect();
-    let first = pairs.len().saturating_sub(rows);
-    let last_ply = app.history.len() - 1;
+    let shown = app.shown_ply();
+    // The latest moves, or further back to the one shown.
+    let first = pairs.len().saturating_sub(rows).min(shown.saturating_sub(1) / 2);
     const COL_W: i32 = 10;
-    for (i, pair) in pairs[first..].iter().enumerate() {
+    for (i, pair) in pairs[first..].iter().take(rows).enumerate() {
         let n = first + i;
         let row = y + 2 + i as i32;
         out.push(Text::new(x + 2, row, format!("{:>3}.", n + 1), TEXT_FAINT));
@@ -1030,7 +1037,7 @@ fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
             let color = if m.piece.color == Side::White { PLY_WHITE } else { PLY_BLACK };
             let cell = format!(" {:<w$}", m.san, w = COL_W as usize - 1);
             let mut item = Text::new(x + 6 + j as i32 * COL_W, row, cell, color);
-            if n * 2 + j == last_ply {
+            if n * 2 + j + 1 == shown {
                 item = item.on(ROW_HIGHLIGHT).bold();
             }
             let highlight = item.bg;
@@ -1043,7 +1050,7 @@ fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
         }
     }
     if let Some(line) = result {
-        let row = y + 2 + (pairs.len() - first) as i32;
+        let row = y + 2 + (pairs.len() - first).min(rows) as i32;
         out.push(Text::new(x + 3, row, line, AMBER).bold());
     }
 }
@@ -1056,11 +1063,18 @@ fn help_lines(app: &App, w: i32) -> Vec<Spans> {
     if app.input.is_some() {
         return vec![keys(&[("↑↓", "choose"), ("ENTER", "play"), ("ESC", "cancel")])];
     }
+    if app.over() {
+        let step = keys(&[("←→", "step through"), ("↑↓", "start/end"), ("F", "flip")]);
+        let rest = [("U", "play from here"), ("ESC", "result"), ("R", if online { "leave" } else { "menu" }), ("Q", "quit")];
+        return vec![step, keys(&rest[!versus as usize..])];
+    }
     let keys = [
         ("←↑↓→", "move"),
         ("SPACE", "pick/drop"),
         ("CLICK", "pick/drop"),
         ("Nf3", "type a move"),
+        ("U", "undo"),
+        ("?", "hint"),
         ("D", "draw"),
         ("X", "resign"),
         ("ESC", "cancel"),
@@ -1074,7 +1088,7 @@ fn help_lines(app: &App, w: i32) -> Vec<Spans> {
     let mut lines = Vec::new();
     let mut line: Spans = Vec::new();
     let mut len = 0;
-    for (key, desc) in keys.into_iter().filter(|&(k, _)| !(online && (k == "P" || k == "A")) && !(versus && (k == "A" || k == "D"))) {
+    for (key, desc) in keys.into_iter().filter(|&(k, _)| !(online && (k == "P" || k == "A")) && !(versus && (k == "A" || k == "D")) && !(!versus && (k == "U" || k == "?"))) {
         let item = key.chars().count() as i32 + 1 + desc.len() as i32;
         if len > 0 && len + 2 + item > w {
             lines.push(std::mem::take(&mut line));
