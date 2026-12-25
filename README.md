@@ -115,8 +115,8 @@ Make the terminal window about **146 × 50 cells**. The game is drawn at one
 size; if the window is too small it asks you to zoom out, and if it is much
 bigger it asks you to zoom in (Enter plays anyway).
 
-The home screen offers **OFFLINE** (two players at one keyboard), **PEER TO
-PEER**, and **VS COMPUTER**. Pick a time control, press Enter,
+The home screen offers **PEER TO PEER**, **VS COMPUTER**, and **OFFLINE** (two
+players at one keyboard). Pick a time control, press Enter,
 and the game starts after a 3-2-1 countdown.
 
 **VS COMPUTER** plays against [Stockfish](https://stockfishchess.org). It is

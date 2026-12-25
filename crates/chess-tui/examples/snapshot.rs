@@ -63,7 +63,7 @@ fn main() {
     match scene.as_str() {
         "home" => {
             app.screen = Screen::Home;
-            app.mode = Mode::Offline;
+            app.mode = Mode::ALL[0];
         }
         "drawn" => {
             app.screen = Screen::Home;

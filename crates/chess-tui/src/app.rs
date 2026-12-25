@@ -42,7 +42,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Offline, Mode::PeerToPeer, Mode::Computer];
+    pub const ALL: [Mode; 3] = [Mode::PeerToPeer, Mode::Computer, Mode::Offline];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -415,7 +415,7 @@ impl App {
     pub fn new(now: Instant) -> Self {
         App {
             screen: Screen::Home,
-            mode: Mode::Offline,
+            mode: Mode::ALL[0],
             drawn: None,
             game: Game::new(),
             cursor: chess_core::square(4, 1),

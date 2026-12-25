@@ -123,7 +123,8 @@ fn the_home_screen_counts_down_then_starts_whites_clock() {
     let mut app = App::new(t0);
     assert_eq!(app.screen, Screen::Home);
     // VS COMPUTER opens its setup first; Esc comes back.
-    app.on_key(KeyEvent::from(KeyCode::Up), t0);
+    assert_eq!(app.mode, Mode::PeerToPeer);
+    app.on_key(KeyEvent::from(KeyCode::Down), t0);
     assert_eq!(app.mode, Mode::Computer);
     app.on_key(KeyEvent::from(KeyCode::Enter), t0);
     assert_eq!(app.screen, Screen::Setup);
@@ -357,9 +358,9 @@ mod mouse {
         use chess_tui::panel::{HOME_W, home_origin};
         let mut app = App::new(Instant::now());
         let (x, y) = home_origin(app.size.0 as i32, app.size.1 as i32);
-        // The middle of the second button: peer to peer.
+        // The middle of the first button, peer to peer, one above the second.
         let at = ((x + HOME_W / 2) as u16, (y + 15) as u16);
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), at);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (at.0, at.1 - 4));
         assert_eq!(app.mode, Mode::PeerToPeer);
         assert_eq!(app.screen, Screen::Lobby);
         // Then the second lobby button: host on this network.
