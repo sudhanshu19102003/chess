@@ -199,6 +199,16 @@ fn main() {
             now = play(&mut app, t0, &moves) + Duration::from_secs(3);
             app.input = Some(chess_tui::app::MoveInput { text: "N".into(), choice: 0 });
         }
+        "rated" => {
+            // Légal's mate: a blunder, answered by a queen sacrifice.
+            use chess_tui::{engine::Score, rating::Rating};
+            let moves = ["e2e4", "e7e5", "g1f3", "d7d6", "f1c4", "c8g4", "b1c3", "g7g6", "f3e5"];
+            now = play(&mut app, t0, &moves) + Duration::from_secs(3);
+            app.score = Some(Score::Cp(310));
+            for (i, r) in [(2, Rating::Great), (3, Rating::Inaccuracy), (5, Rating::Mistake), (7, Rating::Blunder), (8, Rating::Brilliant)] {
+                app.history[i].rating = Some(r);
+            }
+        }
         "countdown" => app.screen = Screen::Countdown { go: now + Duration::from_millis(2300) },
         "captures" => {
             // A game with several captures each way.

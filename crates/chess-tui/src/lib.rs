@@ -9,6 +9,7 @@ pub mod octant;
 pub mod online;
 pub mod panel;
 pub mod pieces;
+pub mod rating;
 pub mod render;
 pub mod sprite_sheet;
 pub mod terminal;

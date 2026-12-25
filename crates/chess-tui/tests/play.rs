@@ -536,22 +536,55 @@ fn an_engine_failure_stops_the_game() {
 }
 
 #[test]
-fn the_judge_rates_each_position_for_white() {
+fn the_judge_rates_positions_and_moves() {
     use chess_tui::engine::{Event, Request, Score};
+    use chess_tui::rating::Rating;
+    let mut app = game();
+    let now = Instant::now();
+    // Fool's mate, played faster than the judge thinks. The scores are for
+    // the side to move, as UCI has them.
+    for uci in ["f2f3", "e7e5", "g2g4", "d8h4"] {
+        assert!(app.play_uci(uci, now));
+    }
+    for (ply, (score, best)) in [(20, "e2e4"), (60, "e7e5"), (-60, "e2e4")].into_iter().enumerate() {
+        app.tick(now);
+        app.tick(now);
+        match std::mem::take(&mut app.judge_requests).as_slice() {
+            [Request::Think(t)] => assert_eq!((t.id, t.moves.len()), (ply as u64, ply), "one at a time, in order"),
+            other => panic!("{other:?}"),
+        }
+        // A late answer about another position is dropped.
+        app.on_judge(Event::Score { id: 9, line: 1, score: Score::Cp(900) });
+        app.on_judge(Event::Score { id: ply as u64, line: 1, score: Score::Cp(score) });
+        // The second-best line does not move the bar.
+        app.on_judge(Event::Score { id: ply as u64, line: 2, score: Score::Cp(score - 10) });
+        assert_eq!(app.score, Some(Score::Cp(if ply % 2 == 0 { score } else { -score })), "for White");
+        app.on_judge(Event::Move { id: ply as u64, uci: best.into() });
+    }
+    app.tick(now);
+    app.on_judge(Event::Score { id: 3, line: 1, score: Score::Mate(1) });
+    app.on_judge(Event::Score { id: 3, line: 2, score: Score::Cp(150) });
+    app.on_judge(Event::Move { id: 3, uci: "d8h4".into() });
+    // The mate itself needs no judge.
+    app.judge_requests.clear();
+    app.tick(now);
+    assert!(app.judge_requests.is_empty());
+    let ratings: Vec<_> = app.history.iter().map(|m| m.rating).collect();
+    assert_eq!(ratings, [Some(Rating::Inaccuracy), None, Some(Rating::Blunder), None], "giving mate is plain to see");
+    app.tick(now);
+}
+
+#[test]
+fn a_judge_failure_hides_the_bar_and_moves_on() {
+    use chess_tui::engine::{Event, Score};
     let mut app = game();
     let now = Instant::now();
     app.tick(now);
-    assert!(app.play_uci("e2e4", now));
-    app.tick(now);
-    app.tick(now);
-    let asked: Vec<_> = app.judge_requests.drain(..).map(|r| match r { Request::Think(t) => t.moves, other => panic!("{other:?}") }).collect();
-    assert_eq!(asked, [vec![], vec!["e2e4".to_string()]], "once for each position");
-    // A late answer about the last position is dropped.
-    app.on_judge(Event::Score { id: 0, score: Score::Cp(900) });
-    assert_eq!(app.score, None);
-    // Black to move is worse off, so White is better.
-    app.on_judge(Event::Score { id: 1, score: Score::Cp(-30) });
-    assert_eq!(app.score, Some(Score::Cp(30)));
+    app.on_judge(Event::Score { id: 0, line: 1, score: Score::Cp(20) });
     app.on_judge(Event::Failed("gone".into()));
     assert_eq!(app.score, None);
+    app.judge_requests.clear();
+    assert!(app.play_uci("e2e4", now));
+    app.tick(now);
+    assert_eq!(app.judge_requests.len(), 1, "asked again");
 }

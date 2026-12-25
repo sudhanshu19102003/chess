@@ -52,6 +52,7 @@ fn downloads_stockfish_and_plays() {
             level,
             left_ms: [60_000, 60_000],
             increment_ms: 0,
+            lines: 1,
         };
         engine.request(Request::Think(think));
         match next(&mut engine, Duration::from_secs(30)) {
@@ -74,6 +75,7 @@ fn downloads_stockfish_and_plays() {
         level: 7,
         left_ms: [600_000, 600_000],
         increment_ms: 0,
+        lines: 1,
     };
     engine.request(Request::Think(think(100)));
     engine.request(Request::Stop);

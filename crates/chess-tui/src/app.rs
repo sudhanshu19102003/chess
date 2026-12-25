@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use chess_core::{Color as Side, Game, Kind, Move, Piece, Square};
+use chess_core::{Color as Side, Game, Kind, Move, Piece, Position, Square};
 use chess_net::connect::Stage;
 use chess_net::link;
 use chess_verify::{Received, Signal};
@@ -12,6 +12,7 @@ use crate::layout::{self, Fit};
 use crate::net::{Failure, NetEvent, Request};
 use crate::online::{Online, REMATCH};
 use crate::panel::{self, HomeHit};
+use crate::rating::{self, Rating};
 use crate::terminal::Pixels;
 
 const SLIDE_TIME: Duration = Duration::from_millis(180);
@@ -225,6 +226,18 @@ pub struct MoveRecord {
     pub piece: Piece,
     pub san: String,
     pub captured: Option<Piece>,
+    /// Filled in once the judge has seen the position after it.
+    pub rating: Option<Rating>,
+}
+
+/// What the judge made of a position. Scores are for White.
+#[derive(Clone, Debug)]
+pub struct Judged {
+    pub score: Option<Score>,
+    /// With the second-best move instead of the best.
+    pub second: Option<Score>,
+    /// The best move, in UCI.
+    pub best: String,
 }
 
 /// Pieces gliding to their new squares after a move: one, or king and
@@ -357,8 +370,12 @@ pub struct App {
     /// a second engine (the judge), so rating a position never fills the
     /// opponent's memory, which would strengthen its weak levels.
     pub score: Option<Score>,
-    /// The number of moves played when the judge was last asked.
-    pub judged: Option<usize>,
+    /// The rating of the second-best move in the position being judged.
+    pub second: Option<Score>,
+    /// The judge's answers on the positions so far.
+    pub judged: Vec<Judged>,
+    /// The judge is looking at the next one.
+    pub judging: bool,
     /// For the judge, taken by the main loop.
     pub judge_requests: Vec<engine::Request>,
     /// When this client saw the game end, for the pop-up and its confetti.
@@ -408,7 +425,9 @@ impl App {
             versus: None,
             engine_requests: Vec::new(),
             score: None,
-            judged: None,
+            second: None,
+            judged: Vec::new(),
+            judging: false,
             judge_requests: Vec::new(),
             ended_at: None,
             end_choice: EndChoice::NewGame,
@@ -754,38 +773,84 @@ impl App {
             level: v.level,
             left_ms: left,
             increment_ms: self.clock.control().increment * 1000,
+            lines: 1,
         };
         self.engine_requests.push(engine::Request::Think(think));
     }
 
-    /// Asks the judge about each new position. Never in a network game: it
-    /// would be engine help.
+    /// Asks the judge about each position in turn, waiting for its answer:
+    /// rating a move takes a full search on both sides of it. Goes on after
+    /// the game ends, for the last moves. Never in a network game: it would
+    /// be engine help.
     fn ask_judge(&mut self) {
-        let ply = self.game.moves().len();
-        if self.screen != Screen::Playing || self.online.is_some() || self.over() || self.judged == Some(ply) {
+        let ply = self.judged.len();
+        if self.screen != Screen::Playing || self.online.is_some() || self.judging || ply > self.game.moves().len() {
             return;
         }
-        self.judged = Some(ply);
+        if ply == self.game.moves().len()
+            && let Some(outcome) = self.game.outcome()
+        {
+            self.score = Some(match outcome.winner() {
+                Some(Side::White) => Score::Mate(1),
+                Some(Side::Black) => Score::Mate(-1),
+                None => Score::Cp(0),
+            });
+            self.judge_done(String::new());
+            return;
+        }
+        self.judging = true;
+        self.second = None;
         self.judge_requests.push(engine::Request::Think(Think {
             id: ply as u64,
             new_game: ply == 0,
-            moves: self.game.moves().iter().map(|m| m.uci()).collect(),
+            moves: self.game.moves()[..ply].iter().map(|m| m.uci()).collect(),
             level: engine::LEVELS.len() - 1,
             // A pretend clock, which keeps each search to about a second.
             left_ms: [30_000; 2],
             increment_ms: 0,
+            lines: 2,
         }));
     }
 
     /// Something from the judge.
     pub fn on_judge(&mut self, event: engine::Event) {
+        let current = |id| self.judging && id == self.judged.len() as u64;
         match event {
-            engine::Event::Score { id, score } if self.judged == Some(id as usize) => {
-                self.score = Some(if id % 2 == 0 { score } else { score.flipped() });
+            engine::Event::Score { id, line, score } if current(id) => {
+                let score = Some(if id % 2 == 0 { score } else { score.flipped() });
+                if line == 1 {
+                    self.score = score;
+                } else {
+                    self.second = score;
+                }
             }
-            // No bar rather than a stale one.
-            engine::Event::Failed(_) => self.score = None,
+            engine::Event::Move { id, uci } if current(id) => self.judge_done(uci),
+            // No bar rather than a stale one, and on to the next position.
+            engine::Event::Failed(_) if self.judging => {
+                self.score = None;
+                self.judge_done(String::new());
+            }
             _ => {}
+        }
+    }
+
+    /// The judge has settled on `score` for a position, and on the best move
+    /// there: rates the move that led to it.
+    fn judge_done(&mut self, best: String) {
+        self.judging = false;
+        self.judged.push(Judged { score: self.score, second: self.second, best });
+        let Some(i) = self.judged.len().checked_sub(2) else { return };
+        let mv = self.game.moves()[i];
+        let before = self.game.moves()[..i].iter().try_fold(Position::starting(), |p, &m| p.play(m));
+        let white = i % 2 == 0;
+        let chance = |s: Score| if white { s.chance() } else { 1.0 - s.chance() };
+        let (at, then) = (&self.judged[i], &self.judged[i + 1]);
+        if let (Some(before), Some(was), Some(now)) = (before, at.score, then.score) {
+            let best = at.best == mv.uci();
+            // What the mover had without this move.
+            let other = if best { at.second } else { at.score };
+            let replies = i > 0 && self.game.moves()[i - 1].to == mv.to;
+            self.history[i].rating = rating::rate(&before, mv, best, replies, chance(was), chance(now), other.map(chance));
         }
     }
 
@@ -1312,7 +1377,7 @@ impl App {
         if self.auto_flip && self.local() && !self.over() {
             self.flip_at = Some(now + SLIDE_TIME + FLIP_PAUSE);
         }
-        self.history.push(MoveRecord { piece, san: before.san(mv), captured: captured.map(|(p, _)| p) });
+        self.history.push(MoveRecord { piece, san: before.san(mv), captured: captured.map(|(p, _)| p), rating: None });
         true
     }
 

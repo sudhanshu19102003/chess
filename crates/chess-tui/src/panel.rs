@@ -1033,7 +1033,13 @@ fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
             if n * 2 + j == last_ply {
                 item = item.on(ROW_HIGHLIGHT).bold();
             }
+            let highlight = item.bg;
             out.push(item);
+            if let Some(r) = m.rating {
+                let mut mark = Text::new(x + 7 + j as i32 * COL_W + m.san.len() as i32, row, r.symbol(), r.colour()).bold();
+                mark.bg = highlight;
+                out.push(mark);
+            }
         }
     }
     if let Some(line) = result {

@@ -137,7 +137,10 @@ have, set `CHESS_STOCKFISH` to its path (any UCI engine works).
 **Who is winning.** Offline and against the computer, a bar beside the board
 shows Stockfish's view: the light part is White's winning chances, and the
 number is the lead in pawns (`+1.3` is good for White, `-1.3` for Black, `M3`
-is mate in 3). It appears once Stockfish has been downloaded (open VS COMPUTER
+is mate in 3). Moves are marked too, on the board and in the move list: `!!`
+brilliant (a sound sacrifice of a piece), `!` great (the only good move), `?!` inaccuracy, `?` mistake and `??`
+blunder (5, 10 and 20 points of winning chances thrown away), about a second
+after they are played. All this appears once Stockfish has been downloaded (open VS COMPUTER
 once). Games online never show it, since it would be engine help.
 
 | Keys | |

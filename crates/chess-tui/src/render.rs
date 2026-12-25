@@ -119,6 +119,9 @@ impl Renderer {
             move_hints(&mut cv, app, &gk);
         }
         self.draw_pieces(&mut cv, app, &gk, now, t);
+        if app.promotion.is_none() && !app.end_popup(now) {
+            badges(&mut text, app, &g);
+        }
         let mut cursor_sq = app.cursor;
         if let Some(squares) = app.promotion_squares() {
             self.promotion_picker(&mut cv, app, &gk, squares, t);
@@ -430,6 +433,21 @@ fn cursor(cv: &mut Canvas, g: &BoardGeom, sq: Square, flipped: bool, t: f32) {
                     cv.blend(cx + dx * j, cy + dy * i, CURSOR, pulse);
                 }
             }
+        }
+    }
+}
+
+/// The marks of the last two moves (against the computer the player's own
+/// move is soon followed by the reply), each on the corner of its square.
+fn badges(text: &mut Vec<Text>, app: &App, g: &BoardGeom) {
+    let last = app.last_move.map(|(_, to)| to);
+    for (i, (m, mv)) in app.history.iter().zip(app.game.moves()).rev().take(2).enumerate() {
+        // Gone if the reply took the piece.
+        if let Some(r) = m.rating
+            && (i == 0 || Some(mv.to) != last)
+        {
+            let (x, y) = g.square_px(mv.to, app.flipped);
+            text.push(Text::new(x + g.s - 3, y / 2, format!("{:^3}", r.symbol()), PANEL_OUTLINE).on(r.colour()).bold());
         }
     }
 }
