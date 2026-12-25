@@ -3,7 +3,8 @@
 //!
 //!     cargo run --release --example snapshot -- <cols> <rows> <out.png> [home|setup|download|nostockfish|computer|drawn|countdown|start|midgame|captures|check|promotion|mate|lobby|code|connecting|failed|unavailable|online|dropped|rematch]
 //!
-//! Set `CHESS_PIXELS=octant` to render the high-resolution pieces.
+//! Set `CHESS_PIXELS=octant|sextant` for the finer pieces and
+//! `CHESS_COLORS=256` for the look without 24-bit colour.
 
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use chess_tui::{
     net::{Failure, NetEvent, Request},
     octant,
     render::Renderer,
+    terminal::Pixels,
 };
 use fontdue::{Font, FontSettings};
 use ratatui::{Terminal, backend::TestBackend, style::Color};
@@ -37,6 +39,8 @@ fn play(app: &mut App, t0: Instant, moves: &[&str]) -> Instant {
 fn rgb(c: Color, default: [u8; 3]) -> [u8; 3] {
     match c {
         Color::Rgb(r, g, b) => [r, g, b],
+        Color::Indexed(i @ 232..) => [8 + 10 * (i - 232); 3],
+        Color::Indexed(i @ 16..) => [(i - 16) / 36, (i - 16) / 6 % 6, (i - 16) % 6].map(|l| if l == 0 { 0 } else { 55 + 40 * l }),
         _ => default,
     }
 }
@@ -236,10 +240,14 @@ fn main() {
     }
     app.tick(now);
     // Explicit, not detected: this tool usually runs inside Ghostty.
-    app.hires = std::env::var("CHESS_PIXELS").as_deref() == Ok("octant");
+    app.pixels = match std::env::var("CHESS_PIXELS").as_deref() {
+        Ok("octant") => Pixels::Octant,
+        Ok("sextant") => Pixels::Sextant,
+        _ => Pixels::Half,
+    };
 
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-    let mut renderer = Renderer::new(true);
+    let mut renderer = Renderer::new(std::env::var("CHESS_COLORS").as_deref() != Ok("256"));
     term.draw(|f| renderer.draw(f, &app, now)).unwrap();
     if let Some(n) = std::env::var("BENCH").ok().and_then(|v| v.parse::<u32>().ok()) {
         let start = Instant::now();
@@ -273,17 +281,19 @@ fn main() {
             let bg = rgb(cell.bg, [0, 0, 0]);
             let sym = cell.symbol();
             let Some(ch) = sym.chars().next() else { continue };
-            // Block characters (half blocks, quadrants, octants) are drawn as
-            // their 2x4 pixel pattern; anything else as bg plus a glyph.
-            let bits = octant::bits(ch).unwrap_or(0);
+            // Block characters (half blocks, quadrants, sextants, octants) are drawn as
+            // their pixel pattern; anything else as bg plus a glyph.
+            let sextant = (1..63).find(|&b| octant::sextant(b) == ch);
+            let bits = sextant.or(octant::bits(ch)).unwrap_or(0);
+            let rows = if sextant.is_some() { 3 } else { 4 };
             for y in 0..CH {
                 for x in 0..CW {
-                    let bit = (y * 4 / CH) * 2 + x * 2 / CW;
+                    let bit = (y * rows / CH) * 2 + x * 2 / CW;
                     let c = if bits >> bit & 1 == 1 { fg } else { bg };
                     put(cx * CW + x, cy * CH + y, c, 1.0);
                 }
             }
-            if octant::bits(ch).is_some() {
+            if sextant.is_some() || octant::bits(ch).is_some() {
                 continue;
             }
             let font = if menlo.lookup_glyph_index(ch) != 0 { &menlo } else { &symbols };

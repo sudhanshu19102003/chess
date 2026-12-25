@@ -145,7 +145,7 @@ have, set `CHESS_STOCKFISH` to its path (any UCI engine works).
 | `x` twice | resign |
 | `f` | flip the board |
 | `a` | auto flip on or off (two players offline; on by default: after each move the board turns to the side to move) |
-| `g` | high-resolution pieces on or off |
+| `g` | how finely the pieces are drawn: octants, sextants or half blocks |
 | `p` | pause the clock (offline, and on your own turn against the computer) |
 | `n` | after a game: play again (online, ask for a rematch) |
 | `r` | back to the home screen (twice in an unfinished online game) |
@@ -155,13 +155,22 @@ All the rules are in: castling, en passant, promotion, check, checkmate,
 stalemate, threefold repetition, the 50-move rule and insufficient material.
 Repetition and the 50-move rule end the game automatically.
 
-**Pieces and colours.** In terminals that draw Unicode 16 "octant"
-characters, such as Ghostty, the pieces are drawn at full resolution. Elsewhere
-they are drawn smaller, by hand, in the same palette. `CHESS_PIXELS=octant|half`
-overrides the detection, and `g` switches in game. Colours are 24-bit when the
-terminal says it supports them (`COLORTERM=truecolor`) and always on
-Windows, otherwise 256-colour;
-`CHESS_COLORS=256|truecolor` overrides.
+**Pieces and colours.** The game works out what your terminal can draw when it
+starts, and uses the best it knows of:
+
+| Pieces | Terminals |
+|---|---|
+| full resolution (Unicode 16 "octants") | Ghostty, kitty 0.40+, foot 1.20+, GNOME Terminal, Ptyxis and others on VTE 0.78+, Rio 0.2.13+, WezTerm nightly |
+| nearly as fine (Unicode 13 "sextants") | Windows Terminal, VS Code 1.108+, Alacritty, Konsole 22.04+, Zed 1.14+, WezTerm, older kitty, foot and VTE |
+| smaller, drawn by hand (half blocks) | everything else, including Terminal.app, iTerm2, the old Windows console, and anything inside tmux or Herdr |
+
+If pieces show as boxes or question marks, or could look better, press `g` to
+switch, or set `CHESS_PIXELS=octant|sextant|half`. To report it, include what
+`chess-tui --terminal` prints. (In Windows Terminal before
+1.25 the characters come from the font; its default, Cascadia Mono, has them.)
+Colours are 24-bit where the terminal has them, including over SSH if it
+answers the question, and 256-colour otherwise; `CHESS_COLORS=256|truecolor`
+overrides.
 
 ## Playing online
 
@@ -312,7 +321,8 @@ cargo run --release --example snapshot -- 146 50 out.png midgame
 
 Scenes include `home`, `countdown`, `start`, `midgame`, `captures`, `check`,
 `mate`, `promotion`, `lobby`, `code`, `connecting`, `failed`, `online`,
-`dropped` and `drawn`. Set `CHESS_PIXELS=octant` for high-resolution pieces.
+`dropped` and `drawn`. Set `CHESS_PIXELS=octant|sextant` for the finer
+pieces and `CHESS_COLORS=256` for the look without 24-bit colour.
 
 `crates/chess-verify/fuzz` holds a fuzzer for the message parser (nightly
 Rust and `cargo install cargo-fuzz`). `crates/chess-net/README.md` describes

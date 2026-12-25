@@ -39,7 +39,47 @@ pub const OCTANTS: [char; 256] = [
     '\u{1CDE1}', '\u{1CDE2}', '\u{259F}', '\u{1CDE3}', '\u{2586}', '\u{1CDE4}', '\u{1CDE5}', '\u{2588}',
 ];
 
+/// Whether every terminal with octants draws `c`. Eight of the patterns are
+/// characters from other blocks, which kitty 0.41 and foot 1.21 show as empty
+/// boxes.
+pub fn widely_drawn(c: char) -> bool {
+    matches!(c, ' ' | '\u{2580}'..='\u{259F}' | '\u{1CD00}'..='\u{1CDE5}')
+}
+
+/// The sextant character (Unicode 13) for a cell split into 2x3 pixels, with
+/// the same bit order. The empty, full and half-cell patterns are older
+/// characters, left out of the sextant block.
+pub fn sextant(bits: u8) -> char {
+    match bits {
+        0 => ' ',
+        21 => '▌',
+        42 => '▐',
+        63 => '█',
+        b => char::from_u32(0x1FB00 + b as u32 - 1 - (b > 21) as u32 - (b > 42) as u32).unwrap_or(' '),
+    }
+}
+
 /// The pixel pattern a character draws, if it is one of the octant set.
 pub fn bits(c: char) -> Option<u8> {
     OCTANTS.iter().position(|&o| o == c).map(|i| i as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rare_octants_have_a_common_opposite() {
+        for bits in 0..=255u8 {
+            assert!(widely_drawn(OCTANTS[bits as usize]) || widely_drawn(OCTANTS[!bits as usize]), "{bits:08b}");
+        }
+    }
+
+    #[test]
+    fn sextants_match_unicode() {
+        // BLOCK SEXTANT-1, -135 is the left half block, -1235, -246, -23456.
+        for (bits, c) in [(1, '\u{1FB00}'), (0b010101, '▌'), (0b010111, '\u{1FB15}'), (0b101010, '▐'), (0b111110, '\u{1FB3B}')] {
+            assert_eq!(sextant(bits), c, "{bits:06b}");
+        }
+    }
 }
