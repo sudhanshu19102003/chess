@@ -1,0 +1,26 @@
+# Tests every pull request. main requires these three jobs to pass (the
+# "Protect main" ruleset), so renaming one means updating the ruleset too.
+
+name: test
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo clippy --locked --workspace --lib --bins --tests -- -D warnings
+      - run: cargo test --locked --workspace --lib --bins --tests --no-fail-fast

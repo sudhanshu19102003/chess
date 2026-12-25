@@ -305,7 +305,7 @@ async fn one_address_cannot_hold_many_waiting_codes() {
 
 #[tokio::test]
 async fn one_address_cannot_hold_many_connections() {
-    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let (server, _) = start_server(None).await;
     // Idle connections that never say what they want.
     let mut idle = Vec::new();
@@ -313,6 +313,8 @@ async fn one_address_cannot_hold_many_connections() {
         idle.push(tokio::net::TcpStream::connect(server).await.unwrap());
     }
     let mut seventh = BufReader::new(tokio::net::TcpStream::connect(server).await.unwrap());
+    // Like a real client, it asks before it hears the answer.
+    seventh.get_mut().write_all(b"HOST\n").await.unwrap();
     let mut line = String::new();
     seventh.read_line(&mut line).await.unwrap();
     assert_eq!(line, "ERR too many connections\n");

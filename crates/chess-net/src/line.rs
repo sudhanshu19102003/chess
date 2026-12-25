@@ -1,8 +1,11 @@
 //! Bounded text lines, the only framing the spike uses.
 
 use std::io;
+use std::time::Duration;
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
 
 /// Longest line either side accepts, newline excluded.
 pub const MAX_LINE: usize = 256;
@@ -36,6 +39,18 @@ pub async fn expect<R: AsyncBufRead + Unpin>(r: &mut R) -> io::Result<String> {
 pub async fn write<W: AsyncWrite + Unpin>(w: &mut W, line: &str) -> io::Result<()> {
     debug_assert!(line.len() <= MAX_LINE && !line.contains('\n'));
     w.write_all(format!("{line}\n").as_bytes()).await
+}
+
+/// Turns away a client whose request was not read: says why, then takes in
+/// what it sent. Closing with that unread resets the connection, which can
+/// throw the reason away before the client sees it (on Windows it does).
+pub async fn refuse(mut stream: TcpStream, why: &str) {
+    let _ = timeout(Duration::from_secs(2), async {
+        write(&mut stream, why).await?;
+        stream.shutdown().await?;
+        tokio::io::copy(&mut stream.take(4096), &mut tokio::io::sink()).await
+    })
+    .await;
 }
 
 pub fn invalid(msg: impl Into<String>) -> io::Error {
