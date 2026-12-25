@@ -106,6 +106,8 @@ impl Canvas {
     pub fn set(&mut self, x: i32, y: i32, c: Rgb) {
         if let Some(i) = self.idx(x, y) {
             self.px[i] = c;
+            // An opaque pixel hides any piece under it.
+            self.sprite[i] = false;
         }
     }
 
@@ -312,5 +314,19 @@ pub fn to_ansi256(c: Color) -> Color {
         Color::Indexed(232 + gi_gray as u8)
     } else {
         Color::Indexed(16 + 36 * ri as u8 + 6 * gi as u8 + bi as u8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_over_a_piece_hides_it() {
+        let mut cv = Canvas::new(1, 2).upscaled(2);
+        cv.draw_sprite(&Sprite { w: 1, h: 1, px: vec![[1.0; 4]] }, 0, 0);
+        assert!(cv.sprite[0]);
+        cv.fill_rect(0, 0, 2, 4, rgb(0.1, 0.1, 0.1));
+        assert!(!cv.sprite.contains(&true));
     }
 }
