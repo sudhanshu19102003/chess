@@ -313,6 +313,7 @@ dependencies = [
  "fontdue",
  "png",
  "ratatui",
+ "rustix",
  "sha2 0.11.1",
  "tokio",
 ]

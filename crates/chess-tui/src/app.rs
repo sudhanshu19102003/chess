@@ -12,6 +12,7 @@ use crate::layout::{self, Fit};
 use crate::net::{Failure, NetEvent, Request};
 use crate::online::Online;
 use crate::panel::{self, HomeHit};
+use crate::terminal::Pixels;
 
 const SLIDE_TIME: Duration = Duration::from_millis(180);
 /// With auto flip, how long the moved piece stays in view, after it lands,
@@ -314,8 +315,8 @@ pub struct App {
     pub slide: Option<Slide>,
     /// For animation timing.
     pub started: Instant,
-    /// Draw pieces at twice the board's resolution with octant characters.
-    pub hires: bool,
+    /// How finely the pieces are drawn.
+    pub pixels: Pixels,
     /// The terminal's size in cells, which decides whether the board or a
     /// zoom message shows.
     pub size: (u16, u16),
@@ -378,7 +379,7 @@ impl App {
             clock: Clock::new(clock::DEFAULT_PRESET),
             slide: None,
             started: now,
-            hires: false,
+            pixels: Pixels::Half,
             size: layout::needed(),
             play_anyway: false,
             lobby: Lobby::Choose { pick: Pick::Host },
@@ -474,7 +475,7 @@ impl App {
             KeyCode::Char('r') => self.end_go(EndChoice::Home, now),
             KeyCode::Esc => self.end_hidden = true,
             KeyCode::Char('f') => self.flipped = !self.flipped,
-            KeyCode::Char('g') => self.hires = !self.hires,
+            KeyCode::Char('g') => self.pixels = self.pixels.next(),
             _ => {}
         }
     }
@@ -619,7 +620,7 @@ impl App {
             // With auto flip a new game starts from White's side.
             flipped: self.flipped && !self.auto_flip,
             auto_flip: self.auto_flip,
-            hires: self.hires,
+            pixels: self.pixels,
             size: self.size,
             play_anyway: self.play_anyway,
             clock: Clock::new(self.clock.preset),
@@ -869,7 +870,7 @@ impl App {
                     KeyCode::Esc => self.go_home(now),
                     KeyCode::Char('f') => self.flipped = !self.flipped,
                     KeyCode::Char('a') if self.local() => self.toggle_auto_flip(now),
-                    KeyCode::Char('g') => self.hires = !self.hires,
+                    KeyCode::Char('g') => self.pixels = self.pixels.next(),
                     _ => {}
                 }
                 return;
@@ -894,7 +895,7 @@ impl App {
             }
             KeyCode::Char('f') => self.flipped = !self.flipped,
             KeyCode::Char('a') if self.local() => self.toggle_auto_flip(now),
-            KeyCode::Char('g') => self.hires = !self.hires,
+            KeyCode::Char('g') => self.pixels = self.pixels.next(),
             KeyCode::Char('r') => self.leave(now),
             KeyCode::Char('d') => self.draw(now),
             KeyCode::Char('x') => self.resign(now),

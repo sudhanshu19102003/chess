@@ -7,6 +7,7 @@ use chess_tui::{
     layout,
     layout::Fit,
     render::Renderer,
+    terminal::Pixels,
 };
 use ratatui::{Terminal, backend::TestBackend};
 
@@ -20,8 +21,8 @@ fn midgame(t0: Instant) -> App {
     app
 }
 
-/// Every terminal size from tiny to huge renders without panicking in both
-/// pixel modes, and the layout stays inside the screen whenever it is shown.
+/// Every terminal size from tiny to huge renders without panicking in every
+/// pixel mode, and the layout stays inside the screen whenever it is shown.
 #[test]
 fn renders_at_every_size() {
     let t0 = Instant::now();
@@ -35,16 +36,16 @@ fn renders_at_every_size() {
         }
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut fresh = App::new(t0);
-        for hires in [false, true] {
-            fresh.hires = hires;
+        for pixels in [Pixels::Half, Pixels::Sextant, Pixels::Octant] {
+            fresh.pixels = pixels;
             for screen in [Screen::Home, Screen::Countdown { go: t0 + Duration::from_secs(2) }] {
                 fresh.screen = screen;
                 term.draw(|f| renderer.draw(f, &fresh, t0)).unwrap();
             }
         }
-        for (hires, anyway) in [(false, false), (true, false), (false, true), (true, true)] {
-            app.hires = hires;
-            app.play_anyway = anyway;
+        for i in 0..6 {
+            app.pixels = app.pixels.next();
+            app.play_anyway = i < 3;
             for ms in [0, 90, 400] {
                 term.draw(|f| renderer.draw(f, &app, t0 + Duration::from_millis(2000 + ms))).unwrap();
             }

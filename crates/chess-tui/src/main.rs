@@ -4,7 +4,7 @@ use chess_net::connect::Servers;
 use chess_tui::{app::App, engine::Engine, net::Net, render::Renderer};
 use ratatui::crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event},
-    execute, terminal,
+    execute, queue, terminal,
 };
 
 /// Redraw interval; drives the clock, the cursor pulse and piece slides.
@@ -17,6 +17,7 @@ usage: chess-tui [--server HOST[:PORT]] [--relay HOST[:PORT]] [--force-relay]
              or play.chess.thesudhanshu.dev; port 7777
   --relay    relay: $CHESS_RELAY, or the server's host on port 443
   --force-relay  skip the direct connection (both players must pass it)
+  --terminal print what the game sees of this terminal, for bug reports
   --version  print the version and licence";
 
 /// The GPL's "appropriate legal notice", shown by `--version`.
@@ -39,6 +40,13 @@ fn main() -> std::io::Result<()> {
                 println!("chess-tui {}\n{NOTICE}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
+            "--terminal" => {
+                terminal::enable_raw_mode()?;
+                let report = chess_tui::terminal::report();
+                terminal::disable_raw_mode()?;
+                print!("{report}");
+                return Ok(());
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -54,8 +62,9 @@ fn main() -> std::io::Result<()> {
     app.server = servers.rendezvous.clone();
     let mut net = Net::new(servers)?;
     let mut engine = Engine::new();
-    app.hires = chess_tui::octants_supported();
     let mut terminal = ratatui::init();
+    let caps = chess_tui::terminal::detect();
+    app.pixels = caps.pixels;
     // Taking the mouse also stops the terminal selecting text on a click or
     // drag. Give it back on a panic too, or the shell fills with mouse codes.
     execute!(std::io::stdout(), EnableMouseCapture)?;
@@ -67,7 +76,7 @@ fn main() -> std::io::Result<()> {
     if let Ok(size) = terminal::size() {
         app.size = size;
     }
-    let mut renderer = Renderer::new(chess_tui::truecolor());
+    let mut renderer = Renderer::new(caps.truecolor);
     let result = (|| {
         while !app.quit {
             for event in net.poll() {
@@ -84,7 +93,11 @@ fn main() -> std::io::Result<()> {
             for request in app.engine_requests.drain(..) {
                 engine.request(request);
             }
-            terminal.draw(|f| renderer.draw(f, &app, now))?;
+            // Shown in one go by terminals that can, so no half-drawn frames.
+            queue!(std::io::stdout(), terminal::BeginSynchronizedUpdate)?;
+            let drawn = terminal.draw(|f| renderer.draw(f, &app, now)).map(|_| ());
+            execute!(std::io::stdout(), terminal::EndSynchronizedUpdate)?;
+            drawn?;
             if event::poll(FRAME)? {
                 match event::read()? {
                     Event::Key(key) => app.on_key(key, Instant::now()),

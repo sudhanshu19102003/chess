@@ -1,7 +1,8 @@
 //! A small RGB pixel canvas. Each terminal cell shows two vertically stacked
 //! pixels using the lower half block, so with the usual 1:2 cell shape the
 //! pixels come out square. A canvas can also be twice as fine (2x4 pixels per
-//! cell), flushed with Unicode 16 octants, for the high-resolution pieces. Everything graphical is drawn here first and
+//! cell), flushed with Unicode 16 octants or Unicode 13 sextants, for the
+//! high-resolution pieces. Everything graphical is drawn here first and
 //! flushed to the ratatui buffer once per frame.
 
 use ratatui::{
@@ -10,7 +11,8 @@ use ratatui::{
     style::Color,
 };
 
-use crate::octant::OCTANTS;
+use crate::octant::{self, OCTANTS, sextant};
+use crate::terminal::Pixels;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rgb {
@@ -170,7 +172,9 @@ impl Canvas {
         sum.scale(1.0 / (2 * k * k) as f32)
     }
 
-    pub fn flush(&self, buf: &mut Buffer, area: Rect) {
+    /// Writes the pixels as characters. A canvas twice as fine goes out as
+    /// `pixels`, octants or sextants.
+    pub fn flush(&self, buf: &mut Buffer, area: Rect, pixels: Pixels) {
         for row in 0..area.height as i32 {
             for col in 0..area.width as i32 {
                 let cell = &mut buf[(area.x + col as u16, area.y + row as u16)];
@@ -186,7 +190,7 @@ impl Canvas {
                     if px[..4].iter().all(|&p| p == px[0]) && px[4..].iter().all(|&p| p == px[4]) {
                         half_block(cell, px[0], px[4]);
                     } else {
-                        octant(cell, &px, &sprite);
+                        fine(cell, &px, &sprite, pixels);
                     }
                 }
             }
@@ -253,14 +257,28 @@ pub fn fit_cell(px: &[Rgb], sprite: &[bool]) -> (Rgb, Rgb, u8, f32) {
     (bg.0, fg.0, mask, best)
 }
 
-/// Draws a 2x4 block of pixels (row-major) with one octant character.
-fn octant(cell: &mut Cell, px: &[Rgb; 8], sprite: &[bool; 8]) {
-    let (bg, fg, mask, _) = fit_cell(px, sprite);
-    match mask {
-        0 => cell.set_symbol(" ").set_bg(bg.to_color()),
-        255 => cell.set_symbol(" ").set_bg(fg.to_color()),
-        _ => cell.set_char(OCTANTS[mask as usize]).set_fg(fg.to_color()).set_bg(bg.to_color()),
+/// Draws a 2x4 block of pixels (row-major) with one octant character, or a
+/// sextant. That has three rows, so one of the middle two is left out: the
+/// one more like its outer neighbour, which keeps round shapes even.
+fn fine(cell: &mut Cell, px: &[Rgb; 8], sprite: &[bool; 8], pixels: Pixels) {
+    let ((bg, fg, mask, _), full) = if pixels == Pixels::Sextant {
+        let gap = |a: usize, b: usize| dist(px[a], px[b]) + dist(px[a + 1], px[b + 1]);
+        let rows = if gap(2, 0) < gap(4, 6) { [0, 1, 4, 5, 6, 7] } else { [0, 1, 2, 3, 6, 7] };
+        (fit_cell(&rows.map(|i| px[i]), &rows.map(|i| sprite[i])), 63)
+    } else {
+        (fit_cell(px, sprite), 255)
     };
+    if mask == 0 || mask == full {
+        cell.set_symbol(" ").set_bg(if mask == 0 { bg } else { fg }.to_color());
+    } else {
+        let (c, fg, bg) = match (pixels, OCTANTS[mask as usize]) {
+            (Pixels::Sextant, _) => (sextant(mask), fg, bg),
+            (_, c) if octant::widely_drawn(c) => (c, fg, bg),
+            // The same picture from the opposite character.
+            _ => (OCTANTS[!mask as usize], bg, fg),
+        };
+        cell.set_char(c).set_fg(fg.to_color()).set_bg(bg.to_color());
+    }
 }
 
 pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -293,9 +311,35 @@ pub fn wood(along: f32, across: f32, seed: u32) -> f32 {
     streak * 0.8 + fleck * 0.2
 }
 
+/// The board's browns in the xterm-256 palette, or `None` for other colours.
+/// It has few browns, and by plain distance the wood comes out grey and
+/// mauve, so these are picked by hand, by brightness.
+fn wood256(r: u8, g: u8, b: u8) -> Option<u8> {
+    let (r, g, b) = (r as f32, g as f32, b as f32);
+    let spread = (r - b).max(1.0);
+    let (hue, vivid) = (60.0 * (g - b) / spread, spread / r.max(1.0));
+    // Yellower than the wood is the last move's tint, unless it is as pale as
+    // a light square under the cursor.
+    let hues = 12.0..if vivid < 0.32 { 50.0 } else { 42.0 };
+    if r < g || g < b || !hues.contains(&hue) || !(0.20..0.68).contains(&vivid) {
+        return None;
+    }
+    Some(match 0.30 * r + 0.59 * g + 0.11 * b {
+        ..16.0 => 232,
+        ..45.0 => 236,
+        ..90.0 => 94,
+        ..125.0 => 137,
+        ..172.0 => 180,
+        _ => 223,
+    })
+}
+
 /// Nearest xterm-256 colour, for terminals without truecolor.
 pub fn to_ansi256(c: Color) -> Color {
     let Color::Rgb(r, g, b) = c else { return c };
+    if let Some(i) = wood256(r, g, b) {
+        return Color::Indexed(i);
+    }
     const LEVELS: [i32; 6] = [0, 95, 135, 175, 215, 255];
     let nearest = |v: u8| {
         (0..6).min_by_key(|&i| (LEVELS[i] - v as i32).abs()).unwrap_or(0)
@@ -312,5 +356,24 @@ pub fn to_ansi256(c: Color) -> Color {
         Color::Indexed(232 + gi_gray as u8)
     } else {
         Color::Indexed(16 + 36 * ri as u8 + 6 * gi as u8 + bi as u8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{LAST_MOVE, SQUARE_DARK, SQUARE_LIGHT};
+
+    /// Without truecolor the squares keep one flat brown each through their
+    /// grain, and the last move still stands out on both.
+    #[test]
+    fn the_board_is_wooden_in_256_colours() {
+        for (square, want) in [(SQUARE_LIGHT, 223), (SQUARE_DARK, 137)] {
+            for grain in [0.93, 1.0, 1.04] {
+                assert_eq!(to_ansi256(square.scale(grain).to_color()), Color::Indexed(want));
+            }
+            let Color::Indexed(moved) = to_ansi256(square.lerp(LAST_MOVE, 0.38).to_color()) else { panic!() };
+            assert!(![223, 137].contains(&moved), "{moved}");
+        }
     }
 }
