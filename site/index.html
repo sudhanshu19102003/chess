@@ -3,9 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chess-Tui</title>
+<title>Chess-Tui: play chess in the terminal on Linux, macOS, Windows</title>
 <link rel="icon" href="knight.png" type="image/png">
-<meta name="description" content="Chess in the terminal, peer to peer.">
+<meta name="description" content="Terminal chess game for Linux, macOS and Windows. Play a friend peer to peer with no account, play Stockfish, or share one keyboard. Free and open source.">
+<link rel="canonical" href="https://chess.thesudhanshu.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Chess-Tui">
+<meta property="og:title" content="Chess-Tui: play chess in the terminal">
+<meta property="og:description" content="Terminal chess game for Linux, macOS and Windows. Play a friend peer to peer with no account, play Stockfish, or share one keyboard. Free and open source.">
+<meta property="og:url" content="https://chess.thesudhanshu.dev/">
+<meta property="og:image" content="https://raw.githubusercontent.com/sudhanshu19102003/chess/main/docs/screenshot.png">
+<meta property="og:image:alt" content="A chess game in progress in a terminal window">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://chess.thesudhanshu.dev/#site",
+      "name": "Chess-Tui",
+      "url": "https://chess.thesudhanshu.dev/"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Chess-Tui",
+      "url": "https://chess.thesudhanshu.dev/",
+      "description": "Open-source chess game for the terminal, with encrypted peer-to-peer play, local network play, Stockfish and two players at one keyboard.",
+      "applicationCategory": "GameApplication",
+      "operatingSystem": "Linux, macOS, Windows",
+      "offers": {
+        "@type": "Offer",
+        "price": 0,
+        "priceCurrency": "USD"
+      },
+      "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+      "image": "https://raw.githubusercontent.com/sudhanshu19102003/chess/main/docs/screenshot.png",
+      "downloadUrl": "https://github.com/sudhanshu19102003/chess/releases",
+      "sameAs": "https://github.com/sudhanshu19102003/chess",
+      "author": {
+        "@type": "Person",
+        "name": "Sudhanshu Suryawanshi",
+        "url": "https://thesudhanshu.dev/"
+      }
+    }
+  ]
+}
+</script>
 <style>
   :root { --bg: #f4efe6; --fg: #2b2620; --muted: #6b6257; --box: #e8e0d2; --edge: #cfc3ae; --accent: #8a5a2b; }
   @media (prefers-color-scheme: dark) {
@@ -17,6 +61,9 @@
   main { max-width: 46rem; margin: 0 auto; padding: 3rem 16px; }
   h1 { font-size: 2.6rem; margin: 0 0 .25rem; letter-spacing: .04em; display: flex; align-items: baseline; gap: .6rem; }
   h1 img { width: 48px; height: 48px; image-rendering: pixelated; border: 0; border-radius: 0; margin: 0; }
+  h2 { font-size: 1.25rem; margin: 2rem 0 .5rem; }
+  h3 { font-size: 1rem; margin: 1.25rem 0 .25rem; }
+  h3 + p { margin-top: 0; }
   .tag { color: var(--muted); margin: 0 0 2rem; }
   pre { background: var(--box); border: 1px solid var(--edge); border-radius: 6px;
         box-shadow: 0 3px 0 var(--edge); padding: 1rem; overflow-x: auto; margin: .5rem 0 1.5rem; }
@@ -25,7 +72,7 @@
   .cmd button { position: absolute; top: .55rem; right: .55rem; font: inherit; font-size: .85rem; cursor: pointer;
                 background: var(--bg); color: var(--accent); border: 1px solid var(--edge); border-radius: 4px; padding: .2rem .6rem; }
   a { color: var(--accent); }
-  img { max-width: 100%; border-radius: 6px; border: 1px solid var(--edge); margin: 1rem 0 2rem; }
+  img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--edge); margin: 1rem 0 2rem; }
   li { margin: .25rem 0; }
 </style>
 </head>
@@ -34,21 +81,42 @@
   <h1><img src="knight.png" alt="" width="48" height="48"> Chess-Tui</h1>
   <p class="tag">Chess in the terminal, peer to peer. Both players' programs check every move; no server referees the game.</p>
 
-  <p>Install on macOS or Linux (x86_64 or ARM):</p>
+  <p>A free, open-source chess game for the command line, written in Rust, with pixel-art pieces, chess clocks, and keyboard or mouse play. It runs on Linux, macOS and Windows. No account, and no sudo or administrator rights to install.
+  <a href="https://github.com/sudhanshu19102003/chess">Source on GitHub</a></p>
+
+  <h2>Install</h2>
+  <p>On Linux or macOS (x86_64 or ARM):</p>
   <pre>curl -fsSL https://chess.thesudhanshu.dev/install.sh | sh</pre>
 
   <p>On Windows 10 or 11 (x86_64 or ARM), in PowerShell:</p>
   <pre>irm https://chess.thesudhanshu.dev/install.ps1 | iex</pre>
 
-  <p>Then run <code>chess-tui</code> in a terminal of about 146 × 50 cells.</p>
+  <p>Then run <code>chess-tui</code>. The board needs a terminal of about 146 × 50 cells, so make the window bigger or zoom out; the game tells you if it is too small.</p>
 
-  <img src="https://raw.githubusercontent.com/sudhanshu19102003/chess/main/docs/screenshot.png" alt="A game in progress">
+  <img src="https://raw.githubusercontent.com/sudhanshu19102003/chess/main/docs/screenshot.png" alt="A chess game in progress in the terminal: pixel-art board, clocks and move history" width="1460" height="1000">
 
-  <p>Play a friend online: choose PEER TO PEER, host a game and send them the code. The public server at <code>play.chess.thesudhanshu.dev</code> only introduces you; it never sees a move.</p>
+  <h2>Ways to play</h2>
+  <ul>
+    <li><strong>Peer to peer chess, no account:</strong> choose PEER TO PEER, host a game and send your friend the code. The public server at <code>play.chess.thesudhanshu.dev</code> only introduces you; it never sees a move.</li>
+    <li><strong>On a local network:</strong> host on this network and play over the LAN with no server at all.</li>
+    <li><strong>Against the computer:</strong> eight levels of Stockfish, downloaded the first time you open the mode, then playable offline.</li>
+    <li><strong>Offline with a friend:</strong> two players at one keyboard.</li>
+  </ul>
 
+  <h2>Questions</h2>
+  <h3>Is there really no game server?</h3>
+  <p>Not one that runs the game. For online play a small public server pairs the two players by game code, and then the two programs connect directly. Moves are encrypted between the players, and each program checks every move against its own copy of the rules. On a local network even the pairing server is not used.</p>
+  <h3>What if the direct connection fails?</h3>
+  <p>Some routers and company networks block it, and the public server does not relay games. Play on the same local network, or point both players at a <a href="https://github.com/sudhanshu19102003/chess#playing-online">relay you run</a>.</p>
+  <h3>Can I use it without administrator rights?</h3>
+  <p>Yes. It installs into your own user folder. You can also unpack an archive from the <a href="https://github.com/sudhanshu19102003/chess/releases">releases page</a> and run the program from there. On a work or university computer, check that you are allowed to.</p>
+  <h3>Is this the chess-tui on crates.io, Homebrew and Arch?</h3>
+  <p>No, that is <a href="https://github.com/thomas-mauran/chess-tui">a different project</a> with the same name, which can play on Lichess. This one is installed only with the commands above or from its GitHub repository.</p>
+
+  <h2>About the installer</h2>
   <ul>
     <li>The scripts install without sudo or administrator rights (to <code>~/.local/bin</code>, or <code>%LOCALAPPDATA%\Programs\chess</code> on Windows, which is added to your PATH), and refuse any download whose signature or checksum does not match. Read them first: <a href="install.sh">install.sh</a>, <a href="install.ps1">install.ps1</a>.</li>
-    <li>Pin a version: <code>curl -fsSL https://chess.thesudhanshu.dev/install.sh | CHESS_VERSION=v0.1.0 sh</code>, or on Windows <code>$env:CHESS_VERSION = 'v0.1.0'</code> before the command.</li>
+    <li>Pin a version: <code>curl -fsSL https://chess.thesudhanshu.dev/install.sh | CHESS_VERSION=v0.2.1 sh</code>, or on Windows <code>$env:CHESS_VERSION = 'v0.2.1'</code> before the command.</li>
     <li>Source, releases and the full guide: <a href="https://github.com/sudhanshu19102003/chess">github.com/sudhanshu19102003/chess</a></li>
   </ul>
 </main>
