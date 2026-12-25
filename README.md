@@ -161,7 +161,7 @@ starts, and uses the best it knows of:
 |---|---|
 | full resolution (Unicode 16 "octants") | Ghostty, kitty 0.40+, foot 1.20+, GNOME Terminal, Ptyxis and others on VTE 0.78+, Rio 0.2.13+, WezTerm nightly |
 | nearly as fine (Unicode 13 "sextants") | Windows Terminal, VS Code 1.108+, Alacritty, Konsole 22.04+, Zed 1.14+, WezTerm, older kitty, foot and VTE |
-| smaller, drawn by hand (half blocks) | everything else, including Terminal.app, iTerm2, the old Windows console, and tmux |
+| smaller, drawn by hand (half blocks) | everything else, including Terminal.app, iTerm2, the old Windows console, and anything inside tmux or Herdr |
 
 If pieces show as boxes or question marks, or could look better, press `g` to
 switch, or set `CHESS_PIXELS=octant|sextant|half`. To report it, include what

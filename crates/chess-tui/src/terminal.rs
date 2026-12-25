@@ -43,9 +43,9 @@ pub fn detect() -> Caps {
 /// What `detect` saw and chose, with samples to look at, for bug reports
 /// (`--terminal`). Also needs raw mode.
 pub fn report() -> String {
-    const VARIABLES: [&str; 10] = [
+    const VARIABLES: [&str; 12] = [
         "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM", "VTE_VERSION", "KONSOLE_VERSION", "WT_SESSION",
-        "TMUX", "CHESS_PIXELS", "CHESS_COLORS",
+        "TMUX", "HERDR_ENV", "HC_TERMINAL_ID", "CHESS_PIXELS", "CHESS_COLORS",
     ];
     let reply = reply();
     let caps = decide(&env, &reply);
@@ -54,8 +54,8 @@ pub fn report() -> String {
     out += &format!("answer: {reply:?}\n");
     for name in VARIABLES {
         if let Some(value) = env(name) {
-            // These two only matter by being set, and TMUX holds a path.
-            let value = if matches!(name, "TMUX" | "WT_SESSION") { "set" } else { &value };
+            // These only matter by being set, and TMUX holds a path.
+            let value = if matches!(name, "TMUX" | "WT_SESSION" | "HERDR_ENV" | "HC_TERMINAL_ID") { "set" } else { &value };
             out += &format!("{name}={value}\n");
         }
     }
@@ -145,7 +145,11 @@ fn dcs<'a>(reply: &'a str, intro: &str) -> Option<&'a str> {
 fn decide(env: &dyn Fn(&str) -> Option<String>, reply: &str) -> Caps {
     // Lower case, with the version after the first space or bracket:
     // `kitty(0.40.1)`, `ghostty 1.2.0`.
-    let full = dcs(reply, ">|").map(str::to_lowercase).or_else(|| from_env(env)).unwrap_or_default();
+    let full = if multiplexed(env) {
+        String::new()
+    } else {
+        dcs(reply, ">|").map(str::to_lowercase).or_else(|| from_env(env)).unwrap_or_default()
+    };
     let (name, version) = full.split_once(['(', ' ']).unwrap_or((&full, ""));
     let version: Vec<u32> = version.split(|c: char| !c.is_ascii_digit()).map_while(|n| n.parse().ok()).collect();
 
@@ -170,6 +174,9 @@ fn decide(env: &dyn Fn(&str) -> Option<String>, reply: &str) -> Caps {
         Some("octant") => Pixels::Octant,
         Some("sextant") => Pixels::Sextant,
         Some("half") => Pixels::Half,
+        // Other programs use Ghostty's engine and answer with its name, but
+        // draw the text themselves. The real one sets its own `TERM`.
+        _ if name == "ghostty" && env("TERM").as_deref() != Some("xterm-ghostty") => Pixels::Half,
         _ => pixels(name, &version),
     };
     Caps { pixels, truecolor }
@@ -209,13 +216,19 @@ fn pixels(name: &str, version: &[u32]) -> Pixels {
     }
 }
 
+/// Whether another program sits between the game and the window: tmux,
+/// screen or Herdr. It answers for itself (Herdr as Ghostty), and the other
+/// variables may be a past terminal's, so what draws the text is unknown.
+fn multiplexed(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let term = env("TERM").unwrap_or_default();
+    ["TMUX", "HERDR_ENV", "HC_TERMINAL_ID"].iter().any(|name| env(name).is_some())
+        || term.starts_with("tmux")
+        || term.starts_with("screen")
+}
+
 /// `name version` for terminals that don't answer.
 fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let term = env("TERM").unwrap_or_default();
-    // Inside tmux or screen the other variables may be a past terminal's.
-    if env("TMUX").is_some() || term.starts_with("tmux") || term.starts_with("screen") {
-        return None;
-    }
     // `TERM` first: it comes through SSH, and unlike the rest it is never
     // left over from the terminal this one was started from.
     for name in ["alacritty", "foot", "ghostty", "kitty", "rio", "wezterm"] {
@@ -250,7 +263,6 @@ mod tests {
     #[test]
     fn terminals_that_answer() {
         for (name, want) in [
-            ("ghostty 1.3.2-dev", Octant),
             ("kitty(0.40.0)", Octant),
             ("kitty(0.39.1)", Sextant),
             ("foot(1.20.0)", Octant),
@@ -271,6 +283,16 @@ mod tests {
             // The answer beats variables left by a terminal further out.
             assert_eq!(caps(&[("TERM_PROGRAM", "ghostty")], &reply).0, want, "{name}");
         }
+    }
+
+    #[test]
+    fn only_the_real_ghostty_gets_octants() {
+        let reply = "\x1bP>|ghostty 1.3.2-dev\x1b\\\x1bP1$r0;48:2::1:2:3m\x1b\\\x1b[?62;22c";
+        assert_eq!(caps(&[("TERM", "xterm-ghostty")], reply), (Octant, true));
+        // Herdr, then the same over SSH, without its variables.
+        assert_eq!(caps(&[("TERM", "xterm-256color"), ("HC_TERMINAL_ID", "1")], reply), (Half, true));
+        assert_eq!(caps(&[("TERM", "xterm-256color")], reply), (Half, true));
+        assert_eq!(caps(&[("TERM", "xterm-ghostty"), ("HERDR_ENV", "1")], reply), (Half, true));
     }
 
     #[cfg(not(windows))]
