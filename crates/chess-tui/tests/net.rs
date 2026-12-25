@@ -1,5 +1,6 @@
 //! Two apps over the real network task, with a rendezvous server and relay
-//! on loopback: host, join with the host's code, play a move each way.
+//! on loopback: host, join with the host's code, play a move each way, then
+//! a rematch.
 
 use std::time::{Duration, Instant};
 
@@ -91,5 +92,21 @@ fn two_apps_meet_and_play() {
     assert!(black.play_uci("e7e5", Instant::now()));
     until((&mut *white, &mut *white_net), (&mut *black, &mut *black_net), |w, _| w.history.len() == 2);
     let head = |a: &App| a.online.as_ref().unwrap().session.chain().head();
+    assert_eq!(head(white), head(black));
+
+    // White resigns, both ask for a rematch, and it plays on the same link.
+    press(white, KeyCode::Char('x'));
+    press(white, KeyCode::Char('x'));
+    until((&mut *white, &mut *white_net), (&mut *black, &mut *black_net), |w, b| {
+        w.end_popup(Instant::now()) && b.end_popup(Instant::now())
+    });
+    press(white, KeyCode::Char('n'));
+    press(black, KeyCode::Char('n'));
+    until((&mut *white, &mut *white_net), (&mut *black, &mut *black_net), |w, b| {
+        w.result().is_none() && b.result().is_none() && w.screen == Screen::Playing && b.screen == Screen::Playing
+    });
+    assert_eq!(black.me(), Some(Color::White));
+    assert!(black.play_uci("d2d4", Instant::now()));
+    until((&mut *white, &mut *white_net), (&mut *black, &mut *black_net), |w, _| w.history.len() == 1);
     assert_eq!(head(white), head(black));
 }

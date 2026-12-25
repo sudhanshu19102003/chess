@@ -108,6 +108,8 @@ impl Canvas {
     pub fn set(&mut self, x: i32, y: i32, c: Rgb) {
         if let Some(i) = self.idx(x, y) {
             self.px[i] = c;
+            // An opaque pixel hides any piece under it.
+            self.sprite[i] = false;
         }
     }
 
@@ -363,6 +365,15 @@ pub fn to_ansi256(c: Color) -> Color {
 mod tests {
     use super::*;
     use crate::theme::{LAST_MOVE, SQUARE_DARK, SQUARE_LIGHT};
+
+    #[test]
+    fn a_box_over_a_piece_hides_it() {
+        let mut cv = Canvas::new(1, 2).upscaled(2);
+        cv.draw_sprite(&Sprite { w: 1, h: 1, px: vec![[1.0; 4]] }, 0, 0);
+        assert!(cv.sprite[0]);
+        cv.fill_rect(0, 0, 2, 4, rgb(0.1, 0.1, 0.1));
+        assert!(!cv.sprite.contains(&true));
+    }
 
     /// Without truecolor the squares keep one flat brown each through their
     /// grain, and the last move still stands out on both.

@@ -3,7 +3,8 @@
 //! ways. Ping and Pong (tags 0x10 and 0x11) keep a round-trip estimate for
 //! the lag check and keep a relayed connection from going idle. They travel
 //! inside the Noise session, so they are authenticated, but they are not
-//! signed and not logged.
+//! signed and not logged. Any other message, such as the game's own request
+//! for a rematch (tag 0x12), passes through too.
 //!
 //! ```text
 //! Ping  0x10, sequence number (u32, big-endian)

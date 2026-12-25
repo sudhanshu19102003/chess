@@ -8,6 +8,7 @@ use std::fmt;
 use chess_core::{Color, Game, Move, Position};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 
+use crate::hash::rematch_id;
 use crate::{GameId, Hash, Msg, MoveMsg, ParseError, Signal, SignalMsg, TimeControl, genesis, link, position_hash, signal_link};
 
 /// Why a message was refused. Every variant leaves the state unchanged;
@@ -325,6 +326,14 @@ impl Session {
             Color::Black => (opponent, mine),
         };
         Session { chain: Chain::new(game_id, start, white, black, time_control), me, key }
+    }
+
+    /// A new game between the same players, from the starting position,
+    /// with the colours swapped and the same keys and time control.
+    pub fn rematch(&self) -> Session {
+        let c = &self.chain;
+        let opponent = *c.key(self.me.opponent());
+        Session::new(rematch_id(&c.game_id), Position::starting(), self.me.opponent(), self.key.clone(), opponent, c.time_control)
     }
 
     pub fn chain(&self) -> &Chain {

@@ -44,6 +44,12 @@ impl LagQuota {
     }
 }
 
+/// Asks for a rematch, or agrees to one, after the game: the whole message.
+/// Like a Ping it is authenticated by the channel but not signed or logged.
+/// Each side sends it once, and the next game starts when both have. A
+/// release without rematches ignores it, as it does anything after the end.
+pub const REMATCH: &[u8] = &[0x12];
+
 pub struct Online {
     pub session: Session,
     pub path: Path,
@@ -66,6 +72,10 @@ pub struct Online {
     /// A resignation or a draw acceptance chosen on the opponent's turn,
     /// sent as soon as it is ours (signals go on the sender's own turn).
     pub pending: Option<Signal>,
+    /// We asked for a rematch.
+    pub rematch_sent: bool,
+    /// The opponent asked for a rematch.
+    pub rematch_wanted: bool,
 }
 
 impl Online {
@@ -82,6 +92,8 @@ impl Online {
             leaving: None,
             peer_left: false,
             pending: None,
+            rematch_sent: false,
+            rematch_wanted: false,
         }
     }
 
@@ -96,6 +108,13 @@ impl Online {
     /// No more moves: the game has a result, or it was dropped.
     pub fn over(&self) -> bool {
         self.session.chain().is_over() || self.silent || self.dropped.is_some()
+    }
+
+    /// Whether the two can play again on this connection: it is still up,
+    /// and the log ended the game, so the opponent knows it is over too
+    /// (after a win over a `silent` opponent they may not).
+    pub fn can_rematch(&self) -> bool {
+        self.session.chain().is_over() && self.dropped.is_none() && !self.peer_left
     }
 
     /// Who lost on time: by a flag or a late move in the log, or by going
