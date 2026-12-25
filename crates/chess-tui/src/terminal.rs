@@ -37,9 +37,40 @@ pub struct Caps {
 /// else reads the keyboard. `CHESS_PIXELS=octant|sextant|half` and
 /// `CHESS_COLORS=256|truecolor` override.
 pub fn detect() -> Caps {
-    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    decide(&env, &reply())
+}
+
+/// What `detect` saw and chose, with samples to look at, for bug reports
+/// (`--terminal`). Also needs raw mode.
+pub fn report() -> String {
+    const VARIABLES: [&str; 10] = [
+        "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM", "VTE_VERSION", "KONSOLE_VERSION", "WT_SESSION",
+        "TMUX", "CHESS_PIXELS", "CHESS_COLORS",
+    ];
+    let reply = reply();
+    let caps = decide(&env, &reply);
+    let mut out = format!("chess-tui {} on {}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
+    out += &format!("chose: {:?} pieces, {} colours\n", caps.pixels, if caps.truecolor { "24-bit" } else { "256" });
+    out += &format!("answer: {reply:?}\n");
+    for name in VARIABLES {
+        if let Some(value) = env(name) {
+            // These two only matter by being set, and TMUX holds a path.
+            let value = if matches!(name, "TMUX" | "WT_SESSION") { "set" } else { &value };
+            out += &format!("{name}={value}\n");
+        }
+    }
+    let octants: String = [4, 29, 77, 116, 179, 238].map(|i| crate::octant::OCTANTS[i]).iter().collect();
+    let sextants: String = [1, 13, 27, 38, 52, 62].map(crate::octant::sextant).iter().collect();
+    out + &format!("Octant:  {octants}\nSextant: {sextants}\nHalf:    ▄▀▄▀▄▀\nWhich of these three show boxes or question marks?\n")
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn reply() -> String {
     let reply = if skip_asking(&env) { Vec::new() } else { ask() };
-    decide(&env, &String::from_utf8_lossy(&reply))
+    String::from_utf8_lossy(&reply).into_owned()
 }
 
 /// Terminal.app before macOS 26 prints parts of the questions as text, and
@@ -160,7 +191,9 @@ fn pixels(name: &str, version: &[u32]) -> Pixels {
         "konsole" => (&[22, 4], None),
         "alacritty" => (&[], None),
         "xterm.js" => (&[6, 1], None),
-        // Cursor also says `vscode`, with its own lower version numbers.
+        // Cursor says `vscode` too, with its own numbers: 3.24 has them, and
+        // nothing is known of 2.x.
+        "vscode" if version.first() == Some(&2) => return Pixels::Half,
         "vscode" => (&[1, 108], None),
         "zed" => (&[1, 14], None),
         // Built in since 1.25; before that they come from its default font.
@@ -263,6 +296,8 @@ mod tests {
             (&[("WT_SESSION", "x")], Sextant),
             (&[("TERM_PROGRAM", "vscode"), ("TERM_PROGRAM_VERSION", "1.151.1")], Sextant),
             (&[("TERM_PROGRAM", "vscode"), ("TERM_PROGRAM_VERSION", "1.107.0")], Half),
+            (&[("TERM_PROGRAM", "vscode"), ("TERM_PROGRAM_VERSION", "3.24.18")], Sextant),
+            (&[("TERM_PROGRAM", "vscode"), ("TERM_PROGRAM_VERSION", "2.4.0")], Half),
             (&[("TERM_PROGRAM", "zed"), ("TERM_PROGRAM_VERSION", "1.14.2")], Sextant),
             (&[("TERM_PROGRAM", "iTerm.app"), ("TERM_PROGRAM_VERSION", "3.6")], Half),
             (&[("VTE_VERSION", "7802")], Octant),

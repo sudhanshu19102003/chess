@@ -164,7 +164,8 @@ starts, and uses the best it knows of:
 | smaller, drawn by hand (half blocks) | everything else, including Terminal.app, iTerm2, the old Windows console, and tmux |
 
 If pieces show as boxes or question marks, or could look better, press `g` to
-switch, or set `CHESS_PIXELS=octant|sextant|half`. (In Windows Terminal before
+switch, or set `CHESS_PIXELS=octant|sextant|half`. To report it, include what
+`chess-tui --terminal` prints. (In Windows Terminal before
 1.25 the characters come from the font; its default, Cascadia Mono, has them.)
 Colours are 24-bit where the terminal has them, including over SSH if it
 answers the question, and 256-colour otherwise; `CHESS_COLORS=256|truecolor`

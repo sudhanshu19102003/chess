@@ -17,6 +17,7 @@ usage: chess-tui [--server HOST[:PORT]] [--relay HOST[:PORT]] [--force-relay]
              or play.chess.thesudhanshu.dev; port 7777
   --relay    relay: $CHESS_RELAY, or the server's host on port 443
   --force-relay  skip the direct connection (both players must pass it)
+  --terminal print what the game sees of this terminal, for bug reports
   --version  print the version and licence";
 
 /// The GPL's "appropriate legal notice", shown by `--version`.
@@ -37,6 +38,13 @@ fn main() -> std::io::Result<()> {
             "--force-relay" => servers.force_relay = true,
             "--version" | "-V" => {
                 println!("chess-tui {}\n{NOTICE}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--terminal" => {
+                terminal::enable_raw_mode()?;
+                let report = chess_tui::terminal::report();
+                terminal::disable_raw_mode()?;
+                print!("{report}");
                 return Ok(());
             }
             "--help" | "-h" => {
