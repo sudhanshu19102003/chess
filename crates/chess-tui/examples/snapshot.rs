@@ -240,6 +240,12 @@ fn main() {
                 now = play(&mut app, t0, &["e2e4", "e7e5", "g1f3", "b8c6"]) + Duration::from_secs(3);
             }
         }
+        "untimed" => {
+            now = play(&mut app, t0, &["e2e4", "e7e5", "g1f3", "b8c6"]) + Duration::from_secs(3);
+            app.versus = Some(chess_tui::app::Versus { human: chess_core::Color::White, level: 0, asked: None, asks: 0, error: None });
+            app.clock = chess_tui::clock::Clock::untimed(app.clock.preset);
+            app.clock.start(chess_core::Color::White, now);
+        }
         "countdown" => app.screen = Screen::Countdown { go: now + Duration::from_millis(2300) },
         "captures" => {
             // A game with several captures each way.

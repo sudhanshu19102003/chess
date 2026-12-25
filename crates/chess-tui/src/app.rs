@@ -191,6 +191,8 @@ pub struct Setup {
     /// Index into `engine::LEVELS`.
     pub level: usize,
     pub colour: Colour,
+    /// No time limit, the last choice after the clock's presets.
+    pub untimed: bool,
 }
 
 /// Where Stockfish stands, as the setup screen shows it.
@@ -444,7 +446,7 @@ impl App {
             draw_offer: None,
             agreed_draw: false,
             resigning: None,
-            setup: Setup { focus: Setting::Level, level: engine::DEFAULT_LEVEL, colour: Colour::White },
+            setup: Setup { focus: Setting::Level, level: engine::DEFAULT_LEVEL, colour: Colour::White, untimed: false },
             engine: EngineStatus::Unknown,
             versus: None,
             engine_requests: Vec::new(),
@@ -786,6 +788,9 @@ impl App {
         *self = App { screen: Screen::Countdown { go: now + COUNTDOWN }, engine_requests: requests, ..self.fresh(now) };
         if self.mode == Mode::Computer {
             let human = self.setup.colour.side();
+            if self.setup.untimed {
+                self.clock = Clock::untimed(self.clock.preset);
+            }
             self.versus = Some(Versus { human, level: self.setup.level, asked: None, asks: 0, error: None });
             self.flipped = human == Side::Black;
             self.cursor = chess_core::square(4, if human == Side::White { 1 } else { 6 });
@@ -804,7 +809,12 @@ impl App {
         }
         v.asks += 1;
         v.asked = Some(v.asks);
-        let left = [Side::White, Side::Black].map(|s| self.clock.remaining(s, now).as_millis() as u64);
+        let left = [Side::White, Side::Black].map(|s| match self.clock.untimed {
+            // Full strength plans by its clock: with no limit, it plays each
+            // move as if it had five minutes left.
+            true => 300_000,
+            false => self.clock.remaining(s, now).as_millis() as u64,
+        });
         let think = Think {
             id: v.asks,
             new_game: v.asks == 1,
@@ -1023,7 +1033,12 @@ impl App {
             }
             Setting::Time => {
                 let presets = clock::PRESETS.len() as i32;
-                app.clock = Clock::new((app.clock.preset as i32 + by).rem_euclid(presets) as usize);
+                let at = if app.setup.untimed { presets } else { app.clock.preset as i32 };
+                let to = (at + by).rem_euclid(presets + 1);
+                app.setup.untimed = to == presets;
+                if to < presets {
+                    app.clock = Clock::new(to as usize);
+                }
             }
             Setting::Play => {}
         };

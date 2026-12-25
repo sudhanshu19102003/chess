@@ -817,3 +817,46 @@ fn settings_wait_in_front_of_the_result() {
     app.on_key(KeyEvent::from(KeyCode::Esc), later);
     assert!(app.end_popup(later));
 }
+
+#[test]
+fn a_game_against_the_computer_can_have_no_time_limit() {
+    use chess_tui::app::{COUNTDOWN, Mode};
+    use chess_tui::clock::DEFAULT_PRESET;
+    use chess_tui::engine::{Event, Request};
+    use std::time::Duration;
+    let t0 = Instant::now();
+    let mut app = App::new(t0);
+    app.mode = Mode::Computer;
+    let key = |app: &mut App, code, at| app.on_key(KeyEvent::from(code), at);
+    key(&mut app, KeyCode::Enter, t0);
+    app.on_engine(Event::Ready { name: "Stockfish 19".into() }, t0);
+    // It follows the last preset, and wraps round to the first.
+    for _ in DEFAULT_PRESET..8 {
+        key(&mut app, KeyCode::Char('t'), t0);
+    }
+    assert!(!app.setup.untimed);
+    key(&mut app, KeyCode::Char('t'), t0);
+    assert!(app.setup.untimed);
+    key(&mut app, KeyCode::Right, t0);
+    assert_eq!((app.setup.untimed, app.clock.preset), (false, 0));
+    key(&mut app, KeyCode::Left, t0);
+    key(&mut app, KeyCode::Char('8'), t0);
+    key(&mut app, KeyCode::Enter, t0);
+    app.tick(t0 + COUNTDOWN);
+    // Days later White has not lost on time, and undo works as ever.
+    let later = t0 + Duration::from_secs(3 * 24 * 3600);
+    app.tick(later);
+    assert!(!app.over());
+    assert!(app.play_uci("e2e4", later));
+    app.engine_requests.clear();
+    app.tick(later + Duration::from_secs(1));
+    match app.engine_requests.as_slice() {
+        [Request::Think(t)] => assert_eq!(t.go(), "go wtime 300000 btime 300000 winc 0 binc 0"),
+        other => panic!("{other:?}"),
+    }
+    key(&mut app, KeyCode::Char('u'), later);
+    assert!(app.history.is_empty() && !app.over());
+    // Other modes stay timed; the choice is kept for the next game here.
+    key(&mut app, KeyCode::Char('r'), later);
+    assert!(!app.clock.untimed && app.setup.untimed);
+}

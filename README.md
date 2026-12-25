@@ -129,7 +129,8 @@ or `$XDG_DATA_HOME/chess`) or `%LOCALAPPDATA%\chess` (Windows). This needs
 `curl` (or `wget`) and `tar`, which macOS, Windows 10 and later, and most
 Linux systems already have; in Termux, `pkg install curl`. Then choose a
 **level** from 1 (beginner) to 8 (full strength; `1`–`8` pick one directly),
-the colour you play (white, black or random) and the time control. Levels
+the colour you play (white, black or random) and the time control, which here
+can also be **no limit**. Levels
 below 8 use Stockfish's own Skill Level with a cap on how deep and how long it
 looks. The computer does not take draw offers. To use an engine you already
 have, set `CHESS_STOCKFISH` to its path (any UCI engine works).

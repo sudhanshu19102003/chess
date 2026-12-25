@@ -173,6 +173,9 @@ fn centred_spans(out: &mut Vec<Text>, x: i32, w: i32, row: i32, spans: &Spans) {
 }
 
 fn time_control(app: &App) -> String {
+    if app.clock.untimed || (app.screen == Screen::Setup && app.setup.untimed) {
+        return "no limit".into();
+    }
     let tc = app.clock.control();
     format!("{} {}", tc.name(), tc.label)
 }
@@ -1057,7 +1060,7 @@ pub fn strip(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, side: Side, r: Cel
         out.push(Text::new(x + 1, text_row, format!("+{lead}"), TEXT_DIM));
     }
 
-    let digits = format!(" {} ", clock::format(left));
+    let digits = if clock.untimed { " ∞ ".into() } else { format!(" {} ", clock::format(left)) };
     let colour = if flagged || low {
         ALARM_TOP.scale(if low { 0.8 + 0.2 * (t * 8.0).sin() } else { 1.0 })
     } else if live {
@@ -1071,9 +1074,8 @@ pub fn strip(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, side: Side, r: Cel
 
 fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i32, h: i32) {
     bevel_box(cv, x, y, w, h, None);
-    let tc = app.clock.control();
     out.push(Text::new(x + 2, y + 1, "MOVES", AMBER).bold());
-    let control = format!("{} {}", tc.name(), tc.label);
+    let control = time_control(app);
     out.push(Text::new(x + w - 3 - control.len() as i32, y + 1, control, TEXT_DIM));
 
     // The last row shows the result once the game is over.
@@ -1156,7 +1158,7 @@ fn help_lines(app: &App, w: i32) -> Vec<Spans> {
     let mut lines = Vec::new();
     let mut line: Spans = Vec::new();
     let mut len = 0;
-    for (key, desc) in keys.into_iter().filter(|&(k, _)| !(online && (k == "P" || k == "A")) && !(versus && (k == "A" || k == "D")) && !(!versus && (k == "U" || k == "?"))) {
+    for (key, desc) in keys.into_iter().filter(|&(k, _)| !(online && (k == "P" || k == "A")) && !(app.clock.untimed && k == "P") && !(versus && (k == "A" || k == "D")) && !(!versus && (k == "U" || k == "?"))) {
         let item = key.chars().count() as i32 + 1 + desc.len() as i32;
         if len > 0 && len + 2 + item > w {
             lines.push(std::mem::take(&mut line));
