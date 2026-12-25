@@ -23,4 +23,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: cargo clippy --locked --workspace --lib --bins --tests -- -D warnings
-      - run: cargo test --locked --workspace --lib --bins --tests
+      - run: cargo test --locked --workspace --lib --bins --tests --no-fail-fast
