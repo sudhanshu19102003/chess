@@ -99,9 +99,7 @@ pub async fn serve_relay(listener: TcpListener, limits: Limits) -> io::Result<()
         let state = state.clone();
         tokio::spawn(async move {
             let Some(slot) = state.connections.take(addr.ip()) else {
-                let mut stream = stream;
-                let _ = timeout(FIRST_LINE_WAIT, line::write(&mut stream, "ERR too many connections")).await;
-                return;
+                return line::refuse(stream, "ERR too many connections").await;
             };
             if let Err(e) = handle(&state, stream, slot).await {
                 eprintln!("{addr}: {e}");
