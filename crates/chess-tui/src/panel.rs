@@ -718,8 +718,8 @@ pub fn countdown_popup(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &Boar
 /// and its two buttons: their row from the top, width, and columns from
 /// the left edge.
 const END_W: i32 = 34;
-const END_H: i32 = 19;
-const END_BUTTONS_ROW: i32 = 14;
+const END_H: i32 = 21;
+const END_BUTTONS_ROW: i32 = 15;
 const END_BUTTON_W: i32 = 14;
 const END_BUTTONS: [(EndChoice, &str, i32); 2] = [(EndChoice::NewGame, "NEW GAME", 2), (EndChoice::Home, "HOME", 18)];
 
@@ -770,8 +770,8 @@ const SCALES: [&str; 7] = [
 
 /// The end of a game, over the dimmed board: what happened, a picture (a
 /// trophy for a win, with confetti falling over the board; a king for a
-/// loss online; scales for a draw), and NEW GAME and HOME. Drawn after the
-/// pieces, on whatever scale the canvas has.
+/// loss online; scales for a draw), and NEW GAME (REMATCH while the other
+/// player is still connected) and HOME. Drawn after the pieces, on whatever scale the canvas has.
 pub fn end_popup(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom, now: Instant) {
     let Some((winner, reason)) = app.result() else { return };
     let since = app.ended_at.map_or(0.0, |at| now.saturating_duration_since(at + app::END_PAUSE).as_secs_f32());
@@ -824,7 +824,27 @@ pub fn end_popup(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom,
     let after = format!("after {moves} move{}", if moves == 1 { "" } else { "s" });
     centred(out, x, END_W, y + 12, &after, TEXT_DIM);
 
+    let can_rematch = app.can_rematch();
+    let waiting = can_rematch && app.online.as_ref().is_some_and(|o| o.rematch_sent);
+    if let Some(o) = &app.online {
+        let (note, colour) = if o.peer_left {
+            ("the other player has left", TEXT_DIM)
+        } else if waiting {
+            ("waiting for the other player", TEXT_DIM)
+        } else if o.rematch_wanted {
+            ("they want a rematch", AMBER)
+        } else {
+            ("", TEXT_DIM)
+        };
+        centred(out, x, END_W, y + 13, note, colour);
+    }
+
     for (choice, label, dx) in END_BUTTONS {
+        let label = match choice {
+            EndChoice::NewGame if waiting => "ASKED",
+            EndChoice::NewGame if can_rematch => "REMATCH",
+            _ => label,
+        };
         let chosen = app.end_choice == choice;
         let (cx, cy) = (x + dx, y + END_BUTTONS_ROW);
         bevel_box(cv, cx, cy, END_BUTTON_W, 3, chosen.then(|| AMBER.scale(pulse)));

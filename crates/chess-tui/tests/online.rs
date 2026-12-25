@@ -9,7 +9,7 @@ use chess_net::link::Event;
 use chess_net::{Path, Via};
 use chess_tui::app::{App, COUNTDOWN, Lobby, Mode, Pick, Screen};
 use chess_tui::net::{Failure, NetEvent, Request};
-use chess_tui::online::LagQuota;
+use chess_tui::online::{LagQuota, REMATCH};
 use chess_verify::{GameId, Hash, MoveMsg, Session, SigningKey, TimeControl};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
@@ -89,9 +89,8 @@ fn a_whole_game_over_the_link() {
     assert_eq!(head(&w), head(&b));
 }
 
-#[test]
-fn a_new_game_after_a_network_game_starts_in_the_lobby() {
-    let t0 = Instant::now();
+/// Both players after fool's mate, at the pop-up, and when.
+fn mated(t0: Instant) -> (App, App, Instant) {
     let (mut w, mut b) = pair(t0);
     for (i, uci) in ["f2f3", "e7e5", "g2g4", "d8h4"].iter().enumerate() {
         let now = t0 + Duration::from_secs(i as u64 + 1);
@@ -99,14 +98,86 @@ fn a_new_game_after_a_network_game_starts_in_the_lobby() {
     }
     let later = t0 + Duration::from_secs(10);
     w.tick(later);
+    b.tick(later);
     let after = later + chess_tui::app::END_PAUSE;
-    assert!(w.end_popup(after));
-    // A new code is needed, so NEW GAME hangs up and opens the lobby.
+    assert!(w.end_popup(after) && b.end_popup(after));
+    (w, b, after)
+}
+
+#[test]
+fn a_rematch_swaps_colours_on_the_same_connection() {
+    let (mut w, mut b, now) = mated(Instant::now());
+    let enter = KeyEvent::from(KeyCode::Enter);
+    let old = head(&w);
+    w.on_key(enter, now);
+    // Asking twice sends once, and nothing starts until the other agrees.
+    w.on_key(enter, now);
+    assert_eq!(w.requests.len(), 1);
+    assert_eq!(w.screen, Screen::Playing);
+    // The request brings back a pop-up put away.
+    b.on_key(KeyEvent::from(KeyCode::Esc), now);
+    pass(&mut w, &mut b, now);
+    assert!(b.end_popup(now));
+    b.on_key(enter, now);
+    pass(&mut b, &mut w, now);
+
+    let go = now + COUNTDOWN;
+    for (app, me) in [(&mut w, Color::Black), (&mut b, Color::White)] {
+        assert_eq!(app.screen, Screen::Countdown { go });
+        app.tick(go);
+        assert_eq!(app.me(), Some(me));
+        assert_eq!(app.flipped, me == Color::Black);
+        assert!(app.history.is_empty() && app.result().is_none());
+        assert_eq!(app.clock.remaining(Color::White, go), Duration::from_secs(60));
+        assert!(!app.requests.contains(&Request::Hangup));
+    }
+    play(&mut b, &mut w, "e2e4", go);
+    play(&mut w, &mut b, "e7e5", go);
+    assert_eq!(head(&w), head(&b));
+    assert_ne!(head(&w), old);
+}
+
+#[test]
+fn both_asking_for_a_rematch_at_once_starts_it() {
+    let (mut w, mut b, now) = mated(Instant::now());
+    press(&mut w, 'n', now);
+    press(&mut b, 'n', now);
+    let (from_w, from_b) = (sent(&mut w), sent(&mut b));
+    deliver(&mut b, from_w[0].clone(), now);
+    deliver(&mut w, from_b[0].clone(), now);
+    assert!(sent(&mut w).is_empty() && sent(&mut b).is_empty());
+    for app in [&w, &b] {
+        assert!(matches!(app.screen, Screen::Countdown { .. }));
+    }
+    assert_eq!(head(&w), head(&b));
+}
+
+#[test]
+fn a_new_game_with_the_other_player_gone_starts_in_the_lobby() {
+    let (mut w, _, now) = mated(Instant::now());
+    // They leave while we wait for their answer.
+    press(&mut w, 'n', now);
+    w.on_net(NetEvent::Link(Event::Closed("closed".into())), now);
+    assert!(!w.can_rematch());
     w.requests.clear();
-    w.on_key(KeyEvent::from(KeyCode::Enter), after);
+    w.on_key(KeyEvent::from(KeyCode::Enter), now);
     assert_eq!(w.screen, Screen::Lobby);
     assert_eq!(w.requests, [Request::Hangup]);
     assert!(w.online.is_none());
+}
+
+#[test]
+fn no_rematch_unless_the_log_ended_the_game() {
+    let t0 = Instant::now();
+    // Asking mid-game is a refused message like any other.
+    let (_, mut b) = pair(t0);
+    deliver(&mut b, REMATCH.to_vec(), t0);
+    drawn_and_home(&mut b, "malformed");
+    // A silent opponent may not know the game is over.
+    let (_, mut b) = pair(t0);
+    b.tick(t0 + Duration::from_secs(100));
+    assert!(b.result().is_some());
+    assert!(!b.can_rematch());
 }
 
 #[test]

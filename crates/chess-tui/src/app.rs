@@ -10,7 +10,7 @@ use crate::clock::{self, Clock};
 use crate::engine::{self, Think};
 use crate::layout::{self, Fit};
 use crate::net::{Failure, NetEvent, Request};
-use crate::online::Online;
+use crate::online::{Online, REMATCH};
 use crate::panel::{self, HomeHit};
 
 const SLIDE_TIME: Duration = Duration::from_millis(180);
@@ -275,7 +275,8 @@ pub struct Drag {
 /// The buttons of the pop-up at the end of a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndChoice {
-    /// The same mode again: a fresh countdown offline, the lobby online.
+    /// The same mode again: a fresh countdown offline; online a rematch, or
+    /// the lobby if the other player is gone.
     NewGame,
     Home,
 }
@@ -451,7 +452,8 @@ impl App {
     /// The pop-up's buttons: another game of the same kind, or home.
     fn end_go(&mut self, choice: EndChoice, now: Instant) {
         match choice {
-            // A network game needs a new code, so it starts again in the lobby.
+            EndChoice::NewGame if self.can_rematch() => self.ask_rematch(now),
+            // With nobody to play again, a network game needs a new code.
             EndChoice::NewGame if self.online.is_some() => {
                 self.go_home(now);
                 self.screen = Screen::Lobby;
@@ -459,6 +461,49 @@ impl App {
             EndChoice::NewGame => self.begin(now),
             EndChoice::Home => self.go_home(now),
         }
+    }
+
+    /// Whether NEW GAME is a rematch: a network game ended with the other
+    /// player still connected.
+    pub fn can_rematch(&self) -> bool {
+        self.online.as_ref().is_some_and(|o| o.can_rematch())
+    }
+
+    /// Asks for a rematch, or agrees to the opponent's.
+    fn ask_rematch(&mut self, now: Instant) {
+        let Some(o) = &mut self.online else { return };
+        if !o.rematch_sent {
+            o.rematch_sent = true;
+            self.requests.push(Request::Send(REMATCH.to_vec()));
+            self.start_rematch(now);
+        }
+    }
+
+    /// Starts the rematch once both players have asked for it.
+    fn start_rematch(&mut self, now: Instant) {
+        if let Some(o) = &self.online
+            && o.rematch_sent
+            && o.rematch_wanted
+        {
+            self.start_online(Online::new(o.session.rematch(), o.path, o.rtt), now);
+        }
+    }
+
+    /// Sets up the board for a network game and counts down to its start.
+    fn start_online(&mut self, online: Online, now: Instant) {
+        let me = online.me();
+        *self = App {
+            mode: Mode::PeerToPeer,
+            screen: Screen::Countdown { go: now + COUNTDOWN },
+            flipped: me == Side::Black,
+            cursor: chess_core::square(4, if me == Side::White { 1 } else { 6 }),
+            clock: Clock::agreed(online.session.chain().time_control()),
+            online: Some(online),
+            // The message agreeing to a rematch may still be waiting to go.
+            requests: std::mem::take(&mut self.requests),
+            ..self.fresh(now)
+        };
+        self.sync_online(now);
     }
 
     fn on_end_key(&mut self, code: KeyCode, now: Instant) {
@@ -1018,17 +1063,7 @@ impl App {
                 if self.screen != Screen::Lobby {
                     return;
                 }
-                let me = session.me();
-                *self = App {
-                    mode: Mode::PeerToPeer,
-                    screen: Screen::Countdown { go: now + COUNTDOWN },
-                    flipped: me == Side::Black,
-                    cursor: chess_core::square(4, if me == Side::White { 1 } else { 6 }),
-                    clock: Clock::agreed(session.chain().time_control()),
-                    online: Some(Online::new(*session, path, rtt)),
-                    ..self.fresh(now)
-                };
-                self.sync_online(now);
+                self.start_online(Online::new(*session, path, rtt), now);
             }
             NetEvent::Link(link::Event::Message { bytes, at }) => self.receive(&bytes, at),
             NetEvent::Link(link::Event::Rtt(rtt)) => {
@@ -1055,6 +1090,12 @@ impl App {
     fn receive(&mut self, bytes: &[u8], at: Instant) {
         let Some(o) = &mut self.online else { return };
         if o.over() {
+            if bytes == REMATCH && o.can_rematch() {
+                o.rematch_wanted = true;
+                // Show the request even if the pop-up was put away.
+                self.end_hidden = false;
+                self.start_rematch(at);
+            }
             return;
         }
         let drawn = match o.session.receive(bytes) {

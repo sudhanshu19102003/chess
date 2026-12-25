@@ -147,6 +147,7 @@ have, set `CHESS_STOCKFISH` to its path (any UCI engine works).
 | `a` | auto flip on or off (two players offline; on by default: after each move the board turns to the side to move) |
 | `g` | high-resolution pieces on or off |
 | `p` | pause the clock (offline, and on your own turn against the computer) |
+| `n` | after a game: play again (online, ask for a rematch) |
 | `r` | back to the home screen (twice in an unfinished online game) |
 | `q` | quit |
 
@@ -224,6 +225,12 @@ over `ssh`. Then point the players at it with `--server`.
 3. The programs try to connect directly for up to 20 seconds, then fall back
    to a relay if the server runs one (the public server does not). Colours are decided by a fair coin flip that neither side can
    steer. On macOS, allow incoming connections if the firewall asks.
+
+After the game, **REMATCH** asks to play again on the same connection, with
+the colours swapped and the same time control. It starts once both players
+have chosen it; no new code is needed. If the other player has left, the
+button is NEW GAME and opens the lobby. Both players need a release that has
+rematches; an older one ignores the request.
 
 If the direct connection keeps failing, `--force-relay` on both sides skips
 it.

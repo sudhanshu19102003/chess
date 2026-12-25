@@ -1,7 +1,7 @@
 //! Renders the UI headlessly to a PNG, to check the look at any terminal
 //! size without a real terminal. macOS only (uses system fonts).
 //!
-//!     cargo run --release --example snapshot -- <cols> <rows> <out.png> [home|setup|download|nostockfish|computer|drawn|countdown|start|midgame|captures|check|promotion|mate|lobby|code|connecting|failed|unavailable|online|dropped]
+//!     cargo run --release --example snapshot -- <cols> <rows> <out.png> [home|setup|download|nostockfish|computer|drawn|countdown|start|midgame|captures|check|promotion|mate|lobby|code|connecting|failed|unavailable|online|dropped|rematch]
 //!
 //! Set `CHESS_PIXELS=octant` to render the high-resolution pieces.
 
@@ -129,7 +129,7 @@ fn main() {
             let failure = Failure::from(&chess_net::connect::Error::NoServer { resolved: true, error });
             app.lobby = Lobby::Failed { request: Request::Host(app.clock.offer()), failure };
         }
-        "online" | "dropped" => {
+        "online" | "dropped" | "rematch" => {
             // Playing Black over a relay, a few moves in.
             use chess_verify::{GameId, Session, SigningKey, TimeControl};
             let key = |b: u8| SigningKey::from_bytes(&[b; 32]);
@@ -155,6 +155,17 @@ fn main() {
             }
             if scene == "dropped" {
                 app.on_net(NetEvent::Link(chess_net::link::Event::Closed("connection reset by peer".into())), now);
+            }
+            if scene == "rematch" {
+                // White resigned and asks to play again.
+                assert!(app.make_move(chess_core::Move::parse_uci("b8c6").unwrap(), now));
+                let bytes = app.requests.drain(..).find_map(|r| match r { Request::Send(b) => Some(b), _ => None }).unwrap();
+                them.receive(&bytes).unwrap();
+                let resign = them.signal(chess_verify::Signal::Resign).unwrap().encode();
+                for bytes in [resign, chess_tui::online::REMATCH.to_vec()] {
+                    app.on_net(NetEvent::Link(chess_net::link::Event::Message { bytes, at: now }), now);
+                }
+                app.tick(now);
             }
             now += Duration::from_secs(2);
         }
