@@ -17,12 +17,21 @@ pub enum Pixels {
 }
 
 impl Pixels {
-    /// The next one down, then round to the finest (the `g` key).
+    /// The next one down, then round to the finest.
     pub fn next(self) -> Pixels {
         match self {
             Pixels::Octant => Pixels::Sextant,
             Pixels::Sextant => Pixels::Half,
             Pixels::Half => Pixels::Octant,
+        }
+    }
+
+    /// As the settings panel calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Pixels::Octant => "finest (octants)",
+            Pixels::Sextant => "fine (sextants)",
+            Pixels::Half => "simple (half blocks)",
         }
     }
 }

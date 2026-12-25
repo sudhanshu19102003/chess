@@ -20,6 +20,8 @@ pub const LAST_MOVE: Rgb = rgb(0.96, 0.90, 0.42);
 pub const SELECTED: Rgb = rgb(1.0, 0.76, 0.25);
 pub const CURSOR: Rgb = rgb(0.38, 0.90, 1.0);
 pub const MOVE_HINT: Rgb = rgb(0.16, 0.09, 0.05);
+/// The squares of a hint.
+pub const HINT: Rgb = rgb(0.30, 0.85, 0.45);
 pub const CHECK: Rgb = rgb(0.95, 0.12, 0.10);
 
 

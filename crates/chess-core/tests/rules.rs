@@ -259,3 +259,17 @@ fn has_mating_material() {
     assert!(!p.has_mating_material(Color::Black));
     assert!(!pos("4k3/8/8/8/8/8/8/4KB2 w - - 0 1").has_mating_material(Color::White));
 }
+
+#[test]
+fn rewinding_forgets_the_moves_and_their_repetitions() {
+    let mut game = Game::new();
+    let shuffle = ["g1f3", "g8f6", "f3g1", "f6g8"];
+    for m in shuffle.iter().chain(&shuffle) {
+        assert!(game.play(Move::parse_uci(m).unwrap()));
+    }
+    assert_eq!(game.outcome(), Some(Outcome::Repetition));
+    game.rewind(4);
+    assert_eq!((game.moves().len(), game.repetitions(), game.outcome()), (4, 2, None));
+    assert_eq!(game.position(), game.position_at(4));
+    assert!(game.play(Move::parse_uci("e2e4").unwrap()));
+}

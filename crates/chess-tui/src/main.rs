@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use chess_net::connect::Servers;
-use chess_tui::{app::App, engine::Engine, net::Net, render::Renderer};
+use chess_tui::{app::App, engine::{self, Engine}, net::Net, render::Renderer};
 use ratatui::crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event},
     execute, queue, terminal,
@@ -62,6 +62,7 @@ fn main() -> std::io::Result<()> {
     app.server = servers.rendezvous.clone();
     let mut net = Net::new(servers)?;
     let mut engine = Engine::new();
+    let mut judge = Engine::new();
     let mut terminal = ratatui::init();
     let caps = chess_tui::terminal::detect();
     app.pixels = caps.pixels;
@@ -85,8 +86,19 @@ fn main() -> std::io::Result<()> {
             for event in engine.poll() {
                 app.on_engine(event, Instant::now());
             }
+            for event in judge.poll() {
+                app.on_judge(event);
+            }
             let now = Instant::now();
             app.tick(now);
+            for request in std::mem::take(&mut app.judge_requests) {
+                // Only VS COMPUTER downloads Stockfish; without it, no bar.
+                if engine::installed().is_some() {
+                    judge.request(request);
+                } else {
+                    app.on_judge(engine::Event::Failed("Stockfish is not installed".into()));
+                }
+            }
             for request in app.requests.drain(..) {
                 net.request(request);
             }
@@ -118,7 +130,7 @@ fn main() -> std::io::Result<()> {
         }
         Ok(())
     })();
-    drop(engine);
+    drop((engine, judge));
     _ = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result

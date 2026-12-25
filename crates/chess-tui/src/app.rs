@@ -1,17 +1,18 @@
 use std::time::{Duration, Instant};
 
-use chess_core::{Color as Side, Game, Kind, Move, Piece, Square};
+use chess_core::{Color as Side, Game, Kind, Move, Piece, Position, Square};
 use chess_net::connect::Stage;
 use chess_net::link;
 use chess_verify::{Received, Signal};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use crate::clock::{self, Clock};
-use crate::engine::{self, Think};
+use crate::engine::{self, Score, Think};
 use crate::layout::{self, Fit};
 use crate::net::{Failure, NetEvent, Request};
 use crate::online::{Online, REMATCH};
 use crate::panel::{self, HomeHit};
+use crate::rating::{self, Rating};
 use crate::terminal::Pixels;
 
 const SLIDE_TIME: Duration = Duration::from_millis(180);
@@ -41,7 +42,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Offline, Mode::PeerToPeer, Mode::Computer];
+    pub const ALL: [Mode; 3] = [Mode::PeerToPeer, Mode::Computer, Mode::Offline];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -190,6 +191,8 @@ pub struct Setup {
     /// Index into `engine::LEVELS`.
     pub level: usize,
     pub colour: Colour,
+    /// No time limit, the last choice after the clock's presets.
+    pub untimed: bool,
 }
 
 /// Where Stockfish stands, as the setup screen shows it.
@@ -225,6 +228,20 @@ pub struct MoveRecord {
     pub piece: Piece,
     pub san: String,
     pub captured: Option<Piece>,
+    /// White's and Black's time as the move was made, for taking it back.
+    pub left: [Duration; 2],
+    /// Filled in once the judge has seen the position after it.
+    pub rating: Option<Rating>,
+}
+
+/// What the judge made of a position. Scores are for White.
+#[derive(Clone, Debug)]
+pub struct Judged {
+    pub score: Option<Score>,
+    /// With the second-best move instead of the best.
+    pub second: Option<Score>,
+    /// The best move, in UCI.
+    pub best: String,
 }
 
 /// Pieces gliding to their new squares after a move: one, or king and
@@ -291,6 +308,18 @@ pub struct Promotion {
     pub choice: usize,
 }
 
+/// A row of the settings panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preference {
+    /// How finely the pieces are drawn.
+    Pieces,
+    AutoFlip,
+}
+
+impl Preference {
+    pub const ALL: [Preference; 2] = [Preference::Pieces, Preference::AutoFlip];
+}
+
 pub struct App {
     pub screen: Screen,
     /// The mode chosen, or highlighted on the home screen.
@@ -324,6 +353,8 @@ pub struct App {
     /// The user chose to play in a window bigger than the layout needs
     /// instead of zooming in.
     pub play_anyway: bool,
+    /// The settings panel is open, on this row.
+    pub settings: Option<Preference>,
     pub lobby: Lobby,
     /// A peer-to-peer game in progress.
     pub online: Option<Online>,
@@ -353,6 +384,25 @@ pub struct App {
     pub versus: Option<Versus>,
     /// For the engine, taken by the main loop.
     pub engine_requests: Vec<engine::Request>,
+    /// How the position stands, for White, for the bar beside the board. From
+    /// a second engine (the judge), so rating a position never fills the
+    /// opponent's memory, which would strengthen its weak levels.
+    pub score: Option<Score>,
+    /// The rating of the second-best move in the position being judged.
+    pub second: Option<Score>,
+    /// The judge's answers on the positions so far.
+    pub judged: Vec<Judged>,
+    /// The judge is looking at the next one.
+    pub judging: bool,
+    /// Searches the judge was asked for; the last one's id is one less.
+    pub judge_asks: u64,
+    /// How much of a hint was asked for in this position: 1, which piece to
+    /// move; 2, where to.
+    pub hint: u8,
+    /// After the game, the number of moves shown while stepping through it.
+    pub review: Option<usize>,
+    /// For the judge, taken by the main loop.
+    pub judge_requests: Vec<engine::Request>,
     /// When this client saw the game end, for the pop-up and its confetti.
     pub ended_at: Option<Instant>,
     /// The pop-up's chosen button.
@@ -365,7 +415,7 @@ impl App {
     pub fn new(now: Instant) -> Self {
         App {
             screen: Screen::Home,
-            mode: Mode::Offline,
+            mode: Mode::ALL[0],
             drawn: None,
             game: Game::new(),
             cursor: chess_core::square(4, 1),
@@ -383,6 +433,7 @@ impl App {
             pixels: Pixels::Half,
             size: layout::needed(),
             play_anyway: false,
+            settings: None,
             lobby: Lobby::Choose { pick: Pick::Host },
             online: None,
             requests: Vec::new(),
@@ -395,10 +446,18 @@ impl App {
             draw_offer: None,
             agreed_draw: false,
             resigning: None,
-            setup: Setup { focus: Setting::Level, level: engine::DEFAULT_LEVEL, colour: Colour::White },
+            setup: Setup { focus: Setting::Level, level: engine::DEFAULT_LEVEL, colour: Colour::White, untimed: false },
             engine: EngineStatus::Unknown,
             versus: None,
             engine_requests: Vec::new(),
+            score: None,
+            second: None,
+            judged: Vec::new(),
+            judging: false,
+            judge_asks: 0,
+            hint: 0,
+            review: None,
+            judge_requests: Vec::new(),
             ended_at: None,
             end_choice: EndChoice::NewGame,
             end_hidden: false,
@@ -414,7 +473,18 @@ impl App {
     }
 
     pub fn piece_at(&self, sq: Square) -> Option<Piece> {
-        self.game.position().piece_at(sq)
+        self.shown().piece_at(sq)
+    }
+
+    /// How many moves the board shows: all, except when stepping through a
+    /// finished game.
+    pub fn shown_ply(&self) -> usize {
+        self.review.unwrap_or(self.game.moves().len())
+    }
+
+    /// The position on the board.
+    pub fn shown(&self) -> &Position {
+        self.game.position_at(self.shown_ply())
     }
 
     pub fn to_move(&self) -> Side {
@@ -447,7 +517,7 @@ impl App {
     /// Whether the game-over pop-up shows: a moment after the game ended,
     /// unless Esc put it away.
     pub fn end_popup(&self, now: Instant) -> bool {
-        self.screen == Screen::Playing && !self.end_hidden && self.ended_at.is_some_and(|at| now >= at + END_PAUSE)
+        self.screen == Screen::Playing && !self.end_hidden && self.settings.is_none() && self.ended_at.is_some_and(|at| now >= at + END_PAUSE)
     }
 
     /// The pop-up's buttons: another game of the same kind, or home.
@@ -517,10 +587,11 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Char(' ') => self.end_go(self.end_choice, now),
             KeyCode::Char('n') => self.end_go(EndChoice::NewGame, now),
+            KeyCode::Char('u') => self.undo(now),
             KeyCode::Char('r') => self.end_go(EndChoice::Home, now),
             KeyCode::Esc => self.end_hidden = true,
             KeyCode::Char('f') => self.flipped = !self.flipped,
-            KeyCode::Char('g') => self.pixels = self.pixels.next(),
+            KeyCode::Char('s') => self.settings = Some(Preference::Pieces),
             _ => {}
         }
     }
@@ -717,6 +788,9 @@ impl App {
         *self = App { screen: Screen::Countdown { go: now + COUNTDOWN }, engine_requests: requests, ..self.fresh(now) };
         if self.mode == Mode::Computer {
             let human = self.setup.colour.side();
+            if self.setup.untimed {
+                self.clock = Clock::untimed(self.clock.preset);
+            }
             self.versus = Some(Versus { human, level: self.setup.level, asked: None, asks: 0, error: None });
             self.flipped = human == Side::Black;
             self.cursor = chess_core::square(4, if human == Side::White { 1 } else { 6 });
@@ -735,7 +809,12 @@ impl App {
         }
         v.asks += 1;
         v.asked = Some(v.asks);
-        let left = [Side::White, Side::Black].map(|s| self.clock.remaining(s, now).as_millis() as u64);
+        let left = [Side::White, Side::Black].map(|s| match self.clock.untimed {
+            // Full strength plans by its clock: with no limit, it plays each
+            // move as if it had five minutes left.
+            true => 300_000,
+            false => self.clock.remaining(s, now).as_millis() as u64,
+        });
         let think = Think {
             id: v.asks,
             new_game: v.asks == 1,
@@ -743,8 +822,154 @@ impl App {
             level: v.level,
             left_ms: left,
             increment_ms: self.clock.control().increment * 1000,
+            lines: 1,
         };
         self.engine_requests.push(engine::Request::Think(think));
+    }
+
+    /// Asks the judge about each position in turn, waiting for its answer:
+    /// rating a move takes a full search on both sides of it. Goes on after
+    /// the game ends, for the last moves. Never in a network game: it would
+    /// be engine help.
+    fn ask_judge(&mut self) {
+        let ply = self.judged.len();
+        if self.screen != Screen::Playing || self.online.is_some() || self.judging || ply > self.game.moves().len() {
+            return;
+        }
+        if ply == self.game.moves().len()
+            && let Some(outcome) = self.game.outcome()
+        {
+            self.score = Some(match outcome.winner() {
+                Some(Side::White) => Score::Mate(1),
+                Some(Side::Black) => Score::Mate(-1),
+                None => Score::Cp(0),
+            });
+            self.judge_done(String::new());
+            return;
+        }
+        self.judging = true;
+        self.second = None;
+        self.judge_requests.push(engine::Request::Think(Think {
+            id: self.judge_asks,
+            new_game: ply == 0,
+            moves: self.game.moves()[..ply].iter().map(|m| m.uci()).collect(),
+            level: engine::LEVELS.len() - 1,
+            // A pretend clock, which keeps each search to about a second.
+            left_ms: [30_000; 2],
+            increment_ms: 0,
+            lines: 2,
+        }));
+        self.judge_asks += 1;
+    }
+
+    /// Something from the judge.
+    pub fn on_judge(&mut self, event: engine::Event) {
+        let current = |id| self.judging && id + 1 == self.judge_asks;
+        match event {
+            engine::Event::Score { id, line, score } if current(id) => {
+                let score = Some(if self.judged.len().is_multiple_of(2) { score } else { score.flipped() });
+                if line == 1 {
+                    self.score = score;
+                } else {
+                    self.second = score;
+                }
+            }
+            engine::Event::Move { id, uci } if current(id) => self.judge_done(uci),
+            // No bar rather than a stale one, and on to the next position.
+            engine::Event::Failed(_) if self.judging => {
+                self.score = None;
+                self.judge_done(String::new());
+            }
+            _ => {}
+        }
+    }
+
+    /// The judge has settled on `score` for a position, and on the best move
+    /// there: rates the move that led to it.
+    fn judge_done(&mut self, best: String) {
+        self.judging = false;
+        self.judged.push(Judged { score: self.score, second: self.second, best });
+        let Some(i) = self.judged.len().checked_sub(2) else { return };
+        let mv = self.game.moves()[i];
+        let white = i % 2 == 0;
+        let chance = |s: Score| if white { s.chance() } else { 1.0 - s.chance() };
+        let (at, then) = (&self.judged[i], &self.judged[i + 1]);
+        if let (Some(was), Some(now)) = (at.score, then.score) {
+            let best = at.best == mv.uci();
+            // What the mover had without this move.
+            let other = if best { at.second } else { at.score };
+            let replies = i > 0 && self.game.moves()[i - 1].to == mv.to;
+            self.history[i].rating = rating::rate(self.game.position_at(i), mv, best, replies, chance(was), chance(now), other.map(chance));
+        }
+    }
+
+    /// `u`, against the computer only: takes back the last move or, when
+    /// stepping through a finished game, everything after the position
+    /// shown, back to the player's own turn, and plays on from there. The
+    /// clocks go back too.
+    fn undo(&mut self, now: Instant) {
+        let Some(me) = self.versus.as_ref().filter(|v| v.error.is_none()).map(|v| v.human) else { return };
+        let Some(last) = self.history.len().checked_sub(1) else { return };
+        let back = (0..=last.min(self.shown_ply())).rev().find(|&p| self.game.position_at(p).turn() == me);
+        let Some(ply) = back else { return };
+        if let Some(v) = &mut self.versus {
+            v.asked = None;
+            self.engine_requests.push(engine::Request::Stop);
+        }
+        self.clock.rewind(self.history[ply].left, self.game.position_at(ply).turn(), now);
+        self.game.rewind(ply);
+        self.history.truncate(ply);
+        // A search on a position that is gone is not waited for.
+        self.judging &= self.judged.len() <= ply;
+        self.judged.truncate(ply + 1);
+        self.score = self.judged.last().and_then(|j| j.score);
+        self.last_move = self.game.moves().last().map(|m| (m.from, m.to));
+        (self.slide, self.drag, self.selected, self.promotion, self.input) = (None, None, None, None, None);
+        (self.resigned, self.draw_offer, self.agreed_draw, self.resigning) = (None, None, false, None);
+        (self.review, self.hint, self.ended_at, self.end_hidden) = (None, 0, None, false);
+    }
+
+    /// After the game: shows the position after `ply` moves.
+    fn step_to(&mut self, ply: usize) {
+        let ply = ply.min(self.game.moves().len());
+        self.review = Some(ply);
+        self.slide = None;
+        self.last_move = ply.checked_sub(1).map(|i| self.game.moves()[i]).map(|m| (m.from, m.to));
+    }
+
+    /// The best move here, once the judge has found it.
+    fn best_at(&self, ply: usize) -> Option<Move> {
+        self.judged.get(ply).and_then(|j| Move::parse_uci(&j.best)).filter(|&mv| self.game.position_at(ply).is_legal(mv))
+    }
+
+    /// The squares a hint marks: the piece to move, then its target too.
+    pub fn hint_squares(&self) -> Vec<Square> {
+        let best = self.best_at(self.game.moves().len());
+        best.map(|mv| [mv.from, mv.to]).into_iter().flatten().take(self.hint as usize).collect()
+    }
+
+    /// The hint in words.
+    pub fn hint_line(&self) -> Option<String> {
+        let ply = self.game.moves().len();
+        let pos = self.game.position();
+        Some(match (self.hint, self.best_at(ply)) {
+            (0, _) => return None,
+            (_, None) if self.judged.len() > ply => "no hint: Stockfish did not answer".into(),
+            (_, None) => "looking for a hint…".into(),
+            (1, Some(mv)) => {
+                let kind = pos.piece_at(mv.from).map_or(String::new(), |p| format!("{:?}", p.kind).to_lowercase());
+                format!("hint: move the {kind} on {} (? again: where)", chess_core::name(mv.from))
+            }
+            (_, Some(mv)) => format!("hint: {}", pos.san(mv)),
+        })
+    }
+
+    /// While stepping through a game: how the move just shown compares with
+    /// the best one.
+    pub fn review_line(&self) -> Option<String> {
+        let i = self.review?.checked_sub(1)?;
+        let best = self.best_at(i)?;
+        Some(if best == self.game.moves()[i] { "the best move".into() } else { format!("best was {}", self.game.position_at(i).san(best)) })
     }
 
     /// Something from the engine.
@@ -762,6 +987,7 @@ impl App {
                 }
                 self.engine = EngineStatus::Failed(why);
             }
+            engine::Event::Score { .. } => {}
             engine::Event::Move { id, uci } => {
                 let over = self.over();
                 let Some(v) = &mut self.versus else { return };
@@ -807,7 +1033,12 @@ impl App {
             }
             Setting::Time => {
                 let presets = clock::PRESETS.len() as i32;
-                app.clock = Clock::new((app.clock.preset as i32 + by).rem_euclid(presets) as usize);
+                let at = if app.setup.untimed { presets } else { app.clock.preset as i32 };
+                let to = (at + by).rem_euclid(presets + 1);
+                app.setup.untimed = to == presets;
+                if to < presets {
+                    app.clock = Clock::new(to as usize);
+                }
             }
             Setting::Play => {}
         };
@@ -876,6 +1107,7 @@ impl App {
             }
         }
         self.ask_engine(now);
+        self.ask_judge();
     }
 
     /// `a`: auto flip on or off. Turning it on turns the board at once.
@@ -905,6 +1137,9 @@ impl App {
             }
             return;
         }
+        if let Some(row) = self.settings {
+            return self.on_settings_key(key.code, row, now);
+        }
         match self.screen {
             Screen::Home => return self.on_home_key(key.code, now),
             Screen::Lobby => return self.on_lobby_key(key.code),
@@ -915,7 +1150,6 @@ impl App {
                     KeyCode::Esc => self.go_home(now),
                     KeyCode::Char('f') => self.flipped = !self.flipped,
                     KeyCode::Char('a') if self.local() => self.toggle_auto_flip(now),
-                    KeyCode::Char('g') => self.pixels = self.pixels.next(),
                     _ => {}
                 }
                 return;
@@ -940,10 +1174,16 @@ impl App {
             }
             KeyCode::Char('f') => self.flipped = !self.flipped,
             KeyCode::Char('a') if self.local() => self.toggle_auto_flip(now),
-            KeyCode::Char('g') => self.pixels = self.pixels.next(),
+            KeyCode::Char('s') => self.settings = Some(Preference::Pieces),
             KeyCode::Char('r') => self.leave(now),
             KeyCode::Char('d') => self.draw(now),
             KeyCode::Char('x') => self.resign(now),
+            KeyCode::Char('u') => self.undo(now),
+            KeyCode::Char('?') if self.versus.is_some() && self.can_move() => self.hint = (self.hint + 1).min(2),
+            KeyCode::Left | KeyCode::Char('h') if self.over() => self.step_to(self.shown_ply().saturating_sub(1)),
+            KeyCode::Right | KeyCode::Char('l') if self.over() => self.step_to(self.shown_ply() + 1),
+            KeyCode::Up | KeyCode::Char('k') if self.over() => self.step_to(0),
+            KeyCode::Down | KeyCode::Char('j') if self.over() => self.step_to(usize::MAX),
             // Nobody can pause the other player's clock, and the computer's
             // runs while it thinks.
             KeyCode::Char('p') if self.online.is_none() && self.my_turn() => self.clock.toggle_pause(now),
@@ -961,6 +1201,24 @@ impl App {
 
     /// Up and down choose the mode, left and right (or T) the time control,
     /// Enter starts the countdown.
+    /// The settings panel: up and down choose a row, left, right and Enter
+    /// change it, Esc closes.
+    fn on_settings_key(&mut self, code: KeyCode, row: Preference, now: Instant) {
+        match (code, row) {
+            (KeyCode::Esc | KeyCode::Char('s'), _) => self.settings = None,
+            (KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::Char('k' | 'j'), _) => {
+                self.settings = Preference::ALL.into_iter().find(|&p| p != row);
+            }
+            (KeyCode::Right | KeyCode::Enter | KeyCode::Char('l' | ' '), Preference::Pieces) => self.pixels = self.pixels.next(),
+            // One back is two on, of three.
+            (KeyCode::Left | KeyCode::Char('h'), Preference::Pieces) => self.pixels = self.pixels.next().next(),
+            (KeyCode::Left | KeyCode::Right | KeyCode::Enter | KeyCode::Char('h' | 'l' | ' '), Preference::AutoFlip) => {
+                self.toggle_auto_flip(now);
+            }
+            _ => {}
+        }
+    }
+
     fn on_home_key(&mut self, code: KeyCode, now: Instant) {
         let i = Mode::ALL.iter().position(|&m| m == self.mode).unwrap_or(0) as i32;
         let n = Mode::ALL.len() as i32;
@@ -972,6 +1230,7 @@ impl App {
                 self.clock = Clock::new((self.clock.preset + 1) % presets);
             }
             KeyCode::Left | KeyCode::Char('h') => self.clock = Clock::new((self.clock.preset + presets - 1) % presets),
+            KeyCode::Char('s') => self.settings = Some(Preference::Pieces),
             KeyCode::Char('a') if self.mode == Mode::Offline => self.auto_flip = !self.auto_flip,
             KeyCode::Enter | KeyCode::Char(' ') if self.mode == Mode::PeerToPeer => {
                 self.screen = Screen::Lobby;
@@ -1212,7 +1471,7 @@ impl App {
 
     /// The pieces `side` has captured, pawns first.
     pub fn captured_by(&self, side: Side) -> Vec<Piece> {
-        let mut taken: Vec<Piece> = self.history.iter().filter(|m| m.piece.color == side).filter_map(|m| m.captured).collect();
+        let mut taken: Vec<Piece> = self.history[..self.shown_ply()].iter().filter(|m| m.piece.color == side).filter_map(|m| m.captured).collect();
         taken.sort_by_key(|p| p.kind);
         taken
     }
@@ -1256,7 +1515,9 @@ impl App {
         if let Some((from, to)) = before.castling_rook(mv) {
             movers.extend(before.piece_at(from).map(|rook| (rook, from, to)));
         }
+        let left = [Side::White, Side::Black].map(|s| self.clock.remaining(s, now));
         self.clock.on_move(piece.color, now);
+        self.hint = 0;
         if self.draw_offer == Some(piece.color.opponent()) {
             self.draw_offer = None;
         }
@@ -1268,7 +1529,7 @@ impl App {
         if self.auto_flip && self.local() && !self.over() {
             self.flip_at = Some(now + SLIDE_TIME + FLIP_PAUSE);
         }
-        self.history.push(MoveRecord { piece, san: before.san(mv), captured: captured.map(|(p, _)| p) });
+        self.history.push(MoveRecord { piece, san: before.san(mv), captured: captured.map(|(p, _)| p), left, rating: None });
         true
     }
 
@@ -1390,6 +1651,15 @@ impl App {
             return;
         }
         let (col, row) = (ev.column as i32, ev.row as i32);
+        if self.settings.is_some() {
+            if ev.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some((pref, next)) = panel::settings_hit(self, col, row)
+            {
+                self.settings = Some(pref);
+                self.on_settings_key(if next { KeyCode::Right } else { KeyCode::Left }, pref, now);
+            }
+            return;
+        }
         match self.screen {
             Screen::Home | Screen::Lobby | Screen::Setup => {
                 if ev.kind == MouseEventKind::Down(MouseButton::Left) {

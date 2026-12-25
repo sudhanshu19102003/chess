@@ -160,6 +160,8 @@ pub struct Think {
     /// White's and Black's time left.
     pub left_ms: [u64; 2],
     pub increment_ms: u64,
+    /// How many of its best moves the engine rates: 1 to play, 2 to judge.
+    pub lines: u8,
 }
 
 impl Think {
@@ -209,6 +211,61 @@ pub enum Event {
     Failed(String),
     /// The move for search `id`, in UCI.
     Move { id: u64, uci: String },
+    /// How search `id` rates its best move so far (`line` 1) or the next
+    /// best (2), for the side to move.
+    Score { id: u64, line: u8, score: Score },
+}
+
+/// A position's rating: positive is good for the side it is given for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Score {
+    /// Hundredths of a pawn.
+    Cp(i32),
+    /// Forced mate in this many moves.
+    Mate(i32),
+}
+
+impl Score {
+    /// From a UCI `info` line, if it has one, with the line it rates.
+    fn parse(line: &str) -> Option<(u8, Score)> {
+        let info = line.strip_prefix("info ")?;
+        let after = |key| info.split_whitespace().skip_while(move |w| *w != key).skip(1);
+        let rank = after("multipv").next().and_then(|n| n.parse().ok()).unwrap_or(1);
+        let mut words = after("score");
+        let (kind, n) = (words.next()?, words.next()?.parse().ok()?);
+        match kind {
+            "cp" => Some((rank, Score::Cp(n))),
+            "mate" => Some((rank, Score::Mate(n))),
+            _ => None,
+        }
+    }
+
+    /// The same rating given for the other side.
+    pub fn flipped(self) -> Score {
+        match self {
+            Score::Cp(n) => Score::Cp(-n),
+            Score::Mate(n) => Score::Mate(-n),
+        }
+    }
+
+    /// The winning chances, 0 to 1, by Lichess's curve.
+    pub fn chance(self) -> f32 {
+        match self {
+            Score::Cp(n) => 1.0 / (1.0 + (-0.003_682_08 * n as f32).exp()),
+            Score::Mate(n) => if n > 0 { 1.0 } else { 0.0 },
+        }
+    }
+}
+
+impl std::fmt::Display for Score {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match *self {
+            // Not "-0.0".
+            Score::Cp(-4..=4) => write!(f, "0.0"),
+            Score::Cp(n) => write!(f, "{:+.1}", n as f32 / 100.0),
+            Score::Mate(n) => write!(f, "{}M{}", if n < 0 { "-" } else { "" }, n.abs()),
+        }
+    }
 }
 
 enum Input {
@@ -454,6 +511,7 @@ impl Worker {
             lines.push("ucinewgame".to_string());
         }
         lines.push(format!("setoption name Skill Level value {}", level.skill));
+        lines.push(format!("setoption name MultiPV value {}", think.lines));
         lines.push(think.position());
         lines.push(think.go());
         let sent = lines.iter().try_for_each(|l| self.send(l));
@@ -476,6 +534,9 @@ impl Worker {
     }
 
     fn line(&mut self, line: &str) {
+        if let (Some(Search { id: Some(id) }), Some((line, score))) = (&self.search, Score::parse(line)) {
+            self.emit(Event::Score { id: *id, line, score });
+        }
         let mut words = line.split_whitespace();
         if words.next() != Some("bestmove") {
             return;
@@ -671,6 +732,7 @@ mod tests {
             level,
             left_ms: [60_000, 30_000],
             increment_ms: 0,
+            lines: 1,
         }
     }
 
@@ -689,6 +751,18 @@ mod tests {
     fn position_lines() {
         assert_eq!(think(0, 0).position(), "position startpos");
         assert_eq!(think(2, 0).position(), "position startpos moves e2e4 e2e4");
+    }
+
+    #[test]
+    fn scores() {
+        let (line, cp) = Score::parse("info depth 12 seldepth 18 multipv 2 score cp -134 nodes 9 pv e2e4").unwrap();
+        assert_eq!((line, cp, cp.to_string().as_str()), (2, Score::Cp(-134), "-1.3"));
+        assert!(cp.chance() < 0.5 && cp.flipped().chance() > 0.5);
+        let (line, mate) = Score::parse("info depth 9 score mate -3 nodes 9").unwrap();
+        assert_eq!((line, mate.to_string().as_str(), mate.chance()), (1, "-M3", 0.0));
+        assert_eq!(Score::Cp(-3).to_string(), "0.0");
+        assert_eq!(Score::parse("info string NNUE evaluation"), None);
+        assert_eq!(Score::parse("bestmove e2e4"), None);
     }
 
     #[test]

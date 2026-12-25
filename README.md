@@ -115,8 +115,8 @@ Make the terminal window about **146 × 50 cells**. The game is drawn at one
 size; if the window is too small it asks you to zoom out, and if it is much
 bigger it asks you to zoom in (Enter plays anyway).
 
-The home screen offers **OFFLINE** (two players at one keyboard), **PEER TO
-PEER**, and **VS COMPUTER**. Pick a time control, press Enter,
+The home screen offers **PEER TO PEER**, **VS COMPUTER**, and **OFFLINE** (two
+players at one keyboard). Pick a time control, press Enter,
 and the game starts after a 3-2-1 countdown.
 
 **VS COMPUTER** plays against [Stockfish](https://stockfishchess.org). It is
@@ -129,10 +129,20 @@ or `$XDG_DATA_HOME/chess`) or `%LOCALAPPDATA%\chess` (Windows). This needs
 `curl` (or `wget`) and `tar`, which macOS, Windows 10 and later, and most
 Linux systems already have; in Termux, `pkg install curl`. Then choose a
 **level** from 1 (beginner) to 8 (full strength; `1`–`8` pick one directly),
-the colour you play (white, black or random) and the time control. Levels
+the colour you play (white, black or random) and the time control, which here
+can also be **no limit**. Levels
 below 8 use Stockfish's own Skill Level with a cap on how deep and how long it
 looks. The computer does not take draw offers. To use an engine you already
 have, set `CHESS_STOCKFISH` to its path (any UCI engine works).
+
+**Who is winning.** Offline and against the computer, a bar beside the board
+shows Stockfish's view: the light part is White's winning chances, and the
+number is the lead in pawns (`+1.3` is good for White, `-1.3` for Black, `M3`
+is mate in 3). Moves are marked too, on the board and in the move list: `!!`
+brilliant (a sound sacrifice of a piece), `!` great (the only good move), `?!` inaccuracy, `?` mistake and `??`
+blunder (5, 10 and 20 points of winning chances thrown away), about a second
+after they are played. All this appears once Stockfish has been downloaded (open VS COMPUTER
+once). Games online never show it, since it would be engine help.
 
 | Keys | |
 |---|---|
@@ -143,10 +153,13 @@ have, set `CHESS_STOCKFISH` to its path (any UCI engine works).
 | mouse | click or drag pieces, click buttons |
 | `d` | offer a draw, or accept the other player's |
 | `x` twice | resign |
+| `u` | against the computer: undo, back to your last turn |
+| `?` | against the computer: hint, the piece to move; again: where to |
 | `f` | flip the board |
 | `a` | auto flip on or off (two players offline; on by default: after each move the board turns to the side to move) |
-| `g` | how finely the pieces are drawn: octants, sextants or half blocks |
+| `s` | settings (also on the home screen): how finely the pieces are drawn, and auto flip |
 | `p` | pause the clock (offline, and on your own turn against the computer) |
+| ←→ ↑↓ | after a game (Esc closes the result): step through the moves, or jump to the start or end; against the computer, `u` plays on from the position shown |
 | `n` | after a game: play again (online, ask for a rematch) |
 | `r` | back to the home screen (twice in an unfinished online game) |
 | `q` | quit |
@@ -164,8 +177,8 @@ starts, and uses the best it knows of:
 | nearly as fine (Unicode 13 "sextants") | Windows Terminal, VS Code 1.108+, Alacritty, Konsole 22.04+, Zed 1.14+, WezTerm, older kitty, foot and VTE |
 | smaller, drawn by hand (half blocks) | everything else, including Terminal.app, iTerm2, the old Windows console, and anything inside tmux or Herdr |
 
-If pieces show as boxes or question marks, or could look better, press `g` to
-switch, or set `CHESS_PIXELS=octant|sextant|half`. To report it, include what
+If pieces show as boxes or question marks, or could look better, press `s` and
+change PIECES, or set `CHESS_PIXELS=octant|sextant|half`. To report it, include what
 `chess-tui --terminal` prints. (In Windows Terminal before
 1.25 the characters come from the font; its default, Cascadia Mono, has them.)
 Colours are 24-bit where the terminal has them, including over SSH if it

@@ -46,6 +46,8 @@ pub struct Clock {
     running: Option<(Side, Instant)>,
     paused: Option<Side>,
     pub flagged: Option<Side>,
+    /// No limit: it runs, to show whose turn it is, but never out.
+    pub untimed: bool,
 }
 
 fn slot(side: Side) -> usize {
@@ -58,7 +60,15 @@ fn slot(side: Side) -> usize {
 impl Clock {
     pub fn new(preset: usize) -> Self {
         let base = Duration::from_secs(PRESETS[preset].minutes * 60);
-        Clock { preset, control: PRESETS[preset], left: [base; 2], running: None, paused: None, flagged: None }
+        Clock { preset, control: PRESETS[preset], left: [base; 2], running: None, paused: None, flagged: None, untimed: false }
+    }
+
+    /// A clock with no limit; `preset` is kept for the next timed game.
+    pub fn untimed(preset: usize) -> Self {
+        // A century: every sum on it still works.
+        let left = [Duration::from_secs(100 * 365 * 24 * 3600); 2];
+        let control = TimeControl { minutes: 0, increment: 0, label: "" };
+        Clock { control, left, untimed: true, ..Clock::new(preset) }
     }
 
     /// A clock for a time control agreed over the network: the matching
@@ -132,6 +142,14 @@ impl Clock {
         }
         self.paused = None;
         self.running = Some((mover.opponent(), now));
+    }
+
+    /// Moves were taken back: `side` to move, with the times of that moment.
+    pub fn rewind(&mut self, left: [Duration; 2], side: Side, now: Instant) {
+        self.left = left;
+        self.running = Some((side, now));
+        self.paused = None;
+        self.flagged = None;
     }
 
     /// The game is over: stop both clocks for good.

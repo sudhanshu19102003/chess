@@ -63,7 +63,7 @@ fn main() {
     match scene.as_str() {
         "home" => {
             app.screen = Screen::Home;
-            app.mode = Mode::Offline;
+            app.mode = Mode::ALL[0];
         }
         "drawn" => {
             app.screen = Screen::Home;
@@ -100,6 +100,7 @@ fn main() {
                 }
                 app.tick(now + Duration::from_secs(1));
             }
+            app.score = Some(engine::Score::Cp(45));
             now += Duration::from_secs(2);
         }
         "lobby" => {
@@ -197,6 +198,53 @@ fn main() {
             let moves = ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6"];
             now = play(&mut app, t0, &moves) + Duration::from_secs(3);
             app.input = Some(chess_tui::app::MoveInput { text: "N".into(), choice: 0 });
+        }
+        "rated" => {
+            // Légal's mate: a blunder, answered by a queen sacrifice.
+            use chess_tui::{engine::Score, rating::Rating};
+            let moves = ["e2e4", "e7e5", "g1f3", "d7d6", "f1c4", "c8g4", "b1c3", "g7g6", "f3e5"];
+            now = play(&mut app, t0, &moves) + Duration::from_secs(3);
+            app.score = Some(Score::Cp(310));
+            for (i, r) in [(2, Rating::Great), (3, Rating::Inaccuracy), (5, Rating::Mistake), (7, Rating::Blunder), (8, Rating::Brilliant)] {
+                app.history[i].rating = Some(r);
+            }
+        }
+        "hint" | "review" => {
+            use chess_tui::{app::Judged, engine::Score, rating::Rating};
+            use ratatui::crossterm::event::{KeyCode, KeyEvent};
+            let moves = ["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"];
+            let review = scene == "review";
+            now = play(&mut app, t0, if review { &moves } else { &moves[..5] }) + Duration::from_secs(3);
+            // As if against the computer, which hints need.
+            let human = if review { chess_core::Color::White } else { chess_core::Color::Black };
+            app.versus = Some(chess_tui::app::Versus { human, level: 3, asked: None, asks: 0, error: None });
+            app.tick(now);
+            app.judged = [("e2e4", 25), ("e7e5", 25), ("g1f3", 25), ("g8f6", 0), ("d2d3", 5), ("d8e7", -40), ("h5f7", 9999), ("", 9999)]
+                .map(|(best, cp)| Judged { score: Some(Score::Cp(cp)), second: None, best: best.into() })[..=app.history.len()]
+                .to_vec();
+            app.score = app.judged.last().and_then(|j| j.score);
+            let keys = if review { [KeyCode::Esc, KeyCode::Left] } else { [KeyCode::Char('?'); 2] };
+            if review {
+                app.history[5].rating = Some(Rating::Blunder);
+                now += Duration::from_secs(2);
+            }
+            for k in keys {
+                app.on_key(KeyEvent::from(k), now);
+            }
+        }
+        "settings" | "gamesettings" => {
+            app.settings = Some(chess_tui::app::Preference::Pieces);
+            if scene == "settings" {
+                app.screen = Screen::Home;
+            } else {
+                now = play(&mut app, t0, &["e2e4", "e7e5", "g1f3", "b8c6"]) + Duration::from_secs(3);
+            }
+        }
+        "untimed" => {
+            now = play(&mut app, t0, &["e2e4", "e7e5", "g1f3", "b8c6"]) + Duration::from_secs(3);
+            app.versus = Some(chess_tui::app::Versus { human: chess_core::Color::White, level: 0, asked: None, asks: 0, error: None });
+            app.clock = chess_tui::clock::Clock::untimed(app.clock.preset);
+            app.clock.start(chess_core::Color::White, now);
         }
         "countdown" => app.screen = Screen::Countdown { go: now + Duration::from_millis(2300) },
         "captures" => {

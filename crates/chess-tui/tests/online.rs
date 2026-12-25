@@ -30,6 +30,7 @@ fn player(me: Color, t0: Instant) -> App {
     app.on_net(NetEvent::Ready { session: Box::new(session), path, rtt: RTT }, t0 - COUNTDOWN);
     app.tick(t0);
     assert_eq!(app.screen, Screen::Playing);
+    assert!(app.judge_requests.is_empty(), "no engine help online");
     app
 }
 
@@ -545,4 +546,22 @@ fn moving_declines_and_early_acceptance_waits() {
     assert_eq!(w.draw_offer, None);
     assert_eq!(b.draw_offer, None);
     assert!(w.result().is_none());
+}
+
+#[test]
+fn no_undo_or_hint_online_but_the_game_can_be_reviewed() {
+    let t0 = Instant::now();
+    let (mut w, mut b) = pair(t0);
+    play(&mut w, &mut b, "e2e4", t0 + Duration::from_secs(1));
+    for app in [&mut w, &mut b] {
+        for c in ['u', '?'] {
+            app.on_key(KeyEvent::from(KeyCode::Char(c)), t0 + Duration::from_secs(2));
+        }
+        assert_eq!((app.history.len(), app.hint), (1, 0));
+    }
+    b.on_net(NetEvent::Link(Event::Closed("reset".into())), t0 + Duration::from_secs(3));
+    b.on_key(KeyEvent::from(KeyCode::Left), t0 + Duration::from_secs(3));
+    assert_eq!(b.shown_ply(), 0);
+    b.on_key(KeyEvent::from(KeyCode::Char('u')), t0 + Duration::from_secs(3));
+    assert_eq!(b.history.len(), 1);
 }

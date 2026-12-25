@@ -9,7 +9,7 @@ use chess_net::Via;
 use chess_verify::Signal;
 use chess_net::connect::Stage;
 
-use crate::app::{self, App, EndChoice, EngineStatus, Lobby, Mode, MoveRecord, Pick, Screen, Setting};
+use crate::app::{self, App, EndChoice, EngineStatus, Lobby, Mode, MoveRecord, Pick, Preference, Screen, Setting};
 use crate::canvas::{Canvas, Rgb, hash, rgb};
 use crate::clock;
 use crate::engine;
@@ -125,6 +125,7 @@ fn actions(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
         (Some(Signal::Resign), _) => "you resign as soon as their move arrives".to_string(),
         (Some(_), _) => "you accept as soon as their move arrives".to_string(),
         _ if armed => "press X or click again to resign".to_string(),
+        _ if app.hint > 0 => app.hint_line().unwrap_or_default(),
         (None, Some(by)) if by != actor => format!("{} offers a draw: D to accept", by.name()),
         (None, Some(_)) if app.online.is_some() => "they may accept on their turn".to_string(),
         (None, Some(by)) => format!("{} may accept on their turn", by.opponent().name()),
@@ -172,6 +173,9 @@ fn centred_spans(out: &mut Vec<Text>, x: i32, w: i32, row: i32, spans: &Spans) {
 }
 
 fn time_control(app: &App) -> String {
+    if app.clock.untimed || (app.screen == Screen::Setup && app.setup.untimed) {
+        return "no limit".into();
+    }
     let tc = app.clock.control();
     format!("{} {}", tc.name(), tc.label)
 }
@@ -334,6 +338,10 @@ pub fn home(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, w: i32, h: i32, now
         centred(out, x, HOME_W, y + 5, "play the computer", TEXT_DIM);
         return setup(cv, out, app, x, y, t);
     }
+    if app.settings.is_some() {
+        centred(out, x, HOME_W, y + 5, "settings", TEXT_DIM);
+        return settings_rows(out, app, x, y + HOME_SETTINGS_ROW, HOME_W);
+    }
     centred(out, x, HOME_W, y + 5, "choose a game", TEXT_DIM);
 
     // The chosen button glows brighter and dimmer, like an arcade "press start".
@@ -350,8 +358,68 @@ pub fn home(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, w: i32, h: i32, now
             centred(out, x, HOME_W, y + 25, line, TEXT_DIM);
         }
     }
-    let help = keys(&[("↑↓", "mode"), ("←→", "time"), ("ENTER", "start"), ("Q", "quit")]);
+    let help = keys(&[("↑↓", "mode"), ("←→", "time"), ("ENTER", "start"), ("S", "settings"), ("Q", "quit")]);
     centred_spans(out, x, HOME_W, y + HOME_H - 4, &help);
+}
+
+/// The settings pop-up over the board, in cells.
+const SETTINGS_W: i32 = 46;
+const SETTINGS_H: i32 = 12;
+/// Where the settings start in the home box.
+const HOME_SETTINGS_ROW: i32 = 13;
+
+fn settings_origin(g: &BoardGeom) -> (i32, i32) {
+    (g.x + (g.outer() - SETTINGS_W) / 2, (g.y + g.outer() / 2) / 2 - SETTINGS_H / 2)
+}
+
+fn preference_spans(app: &App, pref: Preference) -> Spans {
+    let (name, value) = match pref {
+        Preference::Pieces => ("PIECES  ", app.pixels.name()),
+        Preference::AutoFlip => ("AUTO FLIP  ", if app.auto_flip { "on" } else { "off" }),
+    };
+    choice_spans(name, value.into(), app.settings == Some(pref))
+}
+
+/// The settings, a row every other line from `y`, what the chosen one does,
+/// and the keys.
+fn settings_rows(out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i32) {
+    for (i, pref) in Preference::ALL.into_iter().enumerate() {
+        centred_spans(out, x, w, y + 2 * i as i32, &preference_spans(app, pref));
+    }
+    let about = match app.settings {
+        Some(Preference::AutoFlip) => "two players: turn the board after each move",
+        _ => "boxes or gaps in the pieces? try another",
+    };
+    centred(out, x, w, y + 4, about, TEXT_DIM);
+    centred_spans(out, x, w, y + 6, &keys(&[("↑↓", "choose"), ("←→", "change"), ("ESC", "close")]));
+}
+
+/// The settings over the board, during a game.
+pub fn settings_popup(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom) {
+    let k = cv.scale();
+    cv.blend_rect((g.x + g.f) * k, (g.y + g.f) * k, 8 * g.s * k, 8 * g.s * k, SHADOW, 0.35);
+    let (x, y) = settings_origin(g);
+    bevel_box(cv, x, y, SETTINGS_W, SETTINGS_H, None);
+    centred(out, x, SETTINGS_W, y + 1, "SETTINGS", AMBER);
+    settings_rows(out, app, x, y + 3, SETTINGS_W);
+}
+
+/// The setting under a cell, and whether a click there means the next value
+/// (its right half) or the previous.
+pub fn settings_hit(app: &App, col: i32, row: i32) -> Option<(Preference, bool)> {
+    let (w, h) = (app.size.0 as i32, app.size.1 as i32);
+    let (x, y, bw) = if app.screen == Screen::Home {
+        let (x, y) = home_origin(w, h);
+        (x, y + HOME_SETTINGS_ROW, HOME_W)
+    } else {
+        let (x, y) = settings_origin(&layout::compute(w, h)?.g);
+        (x, y + 3, SETTINGS_W)
+    };
+    Preference::ALL.into_iter().enumerate().find_map(|(i, pref)| {
+        let len: i32 = preference_spans(app, pref).iter().map(|(s, _, _)| s.chars().count() as i32).sum();
+        let start = x + (bw - len) / 2;
+        (row == y + 2 * i as i32 && (start..start + len).contains(&col)).then_some((pref, col >= start + len / 2))
+    })
 }
 
 /// One menu button with an emoji before its label, glowing when chosen.
@@ -420,7 +488,11 @@ fn setting_spans(app: &App, setting: Setting) -> Spans {
         Setting::Colour => ("PLAY AS  ", app.setup.colour.name().to_string()),
         _ => ("TIME  ", time_control(app)),
     };
-    let focus = app.setup.focus == setting;
+    choice_spans(name, value, app.setup.focus == setting)
+}
+
+/// A named value between arrows, lit when it is the row being changed.
+fn choice_spans(name: &str, value: String, focus: bool) -> Spans {
     let arrows = if focus { AMBER } else { TEXT_FAINT };
     vec![
         (name.into(), TEXT_DIM, false),
@@ -851,7 +923,7 @@ pub fn end_popup(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom,
         let (text, colour) = if chosen { (format!("▶ {label}"), AMBER_TOP) } else { (label.to_string(), TEXT) };
         centred(out, cx, END_BUTTON_W, cy + 1, &text, colour);
     }
-    centred_spans(out, x, END_W, y + END_H - 2, &keys(&[("ENTER", "go"), ("ESC", "see board")]));
+    centred_spans(out, x, END_W, y + END_H - 2, &keys(&[("ENTER", "go"), ("ESC", "review game")]));
 }
 
 /// Confetti falling over the board square at (`x`, `y`), `side` pixels
@@ -885,6 +957,33 @@ fn confetti(cv: &mut Canvas, x: i32, y: i32, side: i32, t: f32) {
             cv.fill_rect(px, py, w, h, colour);
         }
     }
+}
+
+/// Who stands better: a bar in the gap between the board and the panel, its
+/// light part White's winning chances, with the rating at the leader's end.
+/// Only when the judge has rated the game.
+pub fn score_bar(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom) {
+    // Stepping through a game shows each position's own rating.
+    let ply = app.shown_ply();
+    let end = ply == app.game.moves().len();
+    let score = if end { app.score } else { app.judged.get(ply).and_then(|j| j.score) };
+    let Some(score) = score else { return };
+    let (white, label) = match app.result().filter(|_| end) {
+        Some((Some(Side::White), _)) => (1.0, "1-0".to_string()),
+        Some((Some(Side::Black), _)) => (0.0, "0-1".to_string()),
+        Some((None, _)) => (0.5, "½-½".to_string()),
+        None => (score.chance(), score.to_string()),
+    };
+    let (x, y, h) = (g.x + g.outer() + 2, g.y + g.f, 8 * g.s);
+    cv.fill_rect(x, y - 1, 5, h + 2, INLAY.scale(0.6));
+    // White's part is on White's side of the board.
+    let light = (h as f32 * white).round() as i32;
+    cv.fill_rect(x + 1, y, 3, h, PANEL_DARK);
+    cv.fill_rect(x + 1, if app.flipped { y } else { y + h - light }, 3, light, PLY_WHITE);
+    cv.fill_rect(x, y + h / 2 - 1, 5, 2, INLAY);
+    let leader_below = (white >= 0.5) != app.flipped;
+    let row = if leader_below { (g.y + g.outer() + g.slab) / 2 } else { g.y / 2 - 1 };
+    centred(out, g.x + g.outer(), 8, row, &label, TEXT);
 }
 
 /// Where captured pieces start in a strip, and the columns each takes.
@@ -961,7 +1060,7 @@ pub fn strip(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, side: Side, r: Cel
         out.push(Text::new(x + 1, text_row, format!("+{lead}"), TEXT_DIM));
     }
 
-    let digits = format!(" {} ", clock::format(left));
+    let digits = if clock.untimed { " ∞ ".into() } else { format!(" {} ", clock::format(left)) };
     let colour = if flagged || low {
         ALARM_TOP.scale(if low { 0.8 + 0.2 * (t * 8.0).sin() } else { 1.0 })
     } else if live {
@@ -975,9 +1074,8 @@ pub fn strip(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, side: Side, r: Cel
 
 fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i32, h: i32) {
     bevel_box(cv, x, y, w, h, None);
-    let tc = app.clock.control();
     out.push(Text::new(x + 2, y + 1, "MOVES", AMBER).bold());
-    let control = format!("{} {}", tc.name(), tc.label);
+    let control = time_control(app);
     out.push(Text::new(x + w - 3 - control.len() as i32, y + 1, control, TEXT_DIM));
 
     // The last row shows the result once the game is over.
@@ -989,6 +1087,7 @@ fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
         };
         format!("{score}  {reason}")
     });
+    let result = app.review_line().or(result);
     let rows = (h - 3 - result.is_some() as i32).max(0) as usize;
     if app.history.is_empty() {
         let msg = "no moves yet";
@@ -996,10 +1095,11 @@ fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
         return;
     }
     let pairs: Vec<&[MoveRecord]> = app.history.chunks(2).collect();
-    let first = pairs.len().saturating_sub(rows);
-    let last_ply = app.history.len() - 1;
+    let shown = app.shown_ply();
+    // The latest moves, or further back to the one shown.
+    let first = pairs.len().saturating_sub(rows).min(shown.saturating_sub(1) / 2);
     const COL_W: i32 = 10;
-    for (i, pair) in pairs[first..].iter().enumerate() {
+    for (i, pair) in pairs[first..].iter().take(rows).enumerate() {
         let n = first + i;
         let row = y + 2 + i as i32;
         out.push(Text::new(x + 2, row, format!("{:>3}.", n + 1), TEXT_FAINT));
@@ -1007,14 +1107,20 @@ fn history(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, x: i32, y: i32, w: i
             let color = if m.piece.color == Side::White { PLY_WHITE } else { PLY_BLACK };
             let cell = format!(" {:<w$}", m.san, w = COL_W as usize - 1);
             let mut item = Text::new(x + 6 + j as i32 * COL_W, row, cell, color);
-            if n * 2 + j == last_ply {
+            if n * 2 + j + 1 == shown {
                 item = item.on(ROW_HIGHLIGHT).bold();
             }
+            let highlight = item.bg;
             out.push(item);
+            if let Some(r) = m.rating {
+                let mut mark = Text::new(x + 7 + j as i32 * COL_W + m.san.len() as i32, row, r.symbol(), r.colour()).bold();
+                mark.bg = highlight;
+                out.push(mark);
+            }
         }
     }
     if let Some(line) = result {
-        let row = y + 2 + (pairs.len() - first) as i32;
+        let row = y + 2 + (pairs.len() - first).min(rows) as i32;
         out.push(Text::new(x + 3, row, line, AMBER).bold());
     }
 }
@@ -1027,17 +1133,24 @@ fn help_lines(app: &App, w: i32) -> Vec<Spans> {
     if app.input.is_some() {
         return vec![keys(&[("↑↓", "choose"), ("ENTER", "play"), ("ESC", "cancel")])];
     }
+    if app.over() {
+        let step = keys(&[("←→", "step"), ("↑↓", "start/end"), ("F", "flip"), ("S", "settings")]);
+        let rest = [("U", "play from here"), ("ESC", "result"), ("R", if online { "leave" } else { "menu" }), ("Q", "quit")];
+        return vec![step, keys(&rest[!versus as usize..])];
+    }
     let keys = [
         ("←↑↓→", "move"),
         ("SPACE", "pick/drop"),
         ("CLICK", "pick/drop"),
         ("Nf3", "type a move"),
+        ("U", "undo"),
+        ("?", "hint"),
         ("D", "draw"),
         ("X", "resign"),
         ("ESC", "cancel"),
         ("F", "flip"),
         ("A", if app.auto_flip { "auto flip: on" } else { "auto flip: off" }),
-        ("G", "hi-res"),
+        ("S", "settings"),
         ("P", "pause"),
         ("R", if online { "leave" } else { "menu" }),
         ("Q", "quit"),
@@ -1045,7 +1158,7 @@ fn help_lines(app: &App, w: i32) -> Vec<Spans> {
     let mut lines = Vec::new();
     let mut line: Spans = Vec::new();
     let mut len = 0;
-    for (key, desc) in keys.into_iter().filter(|&(k, _)| !(online && (k == "P" || k == "A")) && !(versus && (k == "A" || k == "D"))) {
+    for (key, desc) in keys.into_iter().filter(|&(k, _)| !(online && (k == "P" || k == "A")) && !(app.clock.untimed && k == "P") && !(versus && (k == "A" || k == "D")) && !(!versus && (k == "U" || k == "?"))) {
         let item = key.chars().count() as i32 + 1 + desc.len() as i32;
         if len > 0 && len + 2 + item > w {
             lines.push(std::mem::take(&mut line));

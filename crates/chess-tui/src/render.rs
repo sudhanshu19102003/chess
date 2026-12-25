@@ -101,6 +101,7 @@ impl Renderer {
         let t = now.saturating_duration_since(app.started).as_secs_f32();
         board_overlays(&mut cv, &mut text, app, &g);
         panel::draw(&mut cv, &mut text, app, layout.panel, now);
+        panel::score_bar(&mut cv, &mut text, app, &g);
         let [top, bottom] = layout.strips;
         let (top_side, bottom_side) = if app.flipped { (Side::White, Side::Black) } else { (Side::Black, Side::White) };
         // Each strip's text sits on the row nearer the board.
@@ -118,6 +119,9 @@ impl Renderer {
             move_hints(&mut cv, app, &gk);
         }
         self.draw_pieces(&mut cv, app, &gk, now, t);
+        if app.promotion.is_none() && app.settings.is_none() && !app.end_popup(now) {
+            badges(&mut text, app, &g);
+        }
         let mut cursor_sq = app.cursor;
         if let Some(squares) = app.promotion_squares() {
             self.promotion_picker(&mut cv, app, &gk, squares, t);
@@ -129,7 +133,12 @@ impl Renderer {
             }
         }
         if app.screen == Screen::Playing {
-            cursor(&mut cv, &gk, cursor_sq, app.flipped, t);
+            if !app.over() {
+                cursor(&mut cv, &gk, cursor_sq, app.flipped, t);
+            }
+            if app.settings.is_some() {
+                panel::settings_popup(&mut cv, &mut text, app, &g);
+            }
             if app.end_popup(now) {
                 panel::end_popup(&mut cv, &mut text, app, &g, now);
             }
@@ -306,7 +315,7 @@ impl Renderer {
 /// coordinate labels.
 fn board_overlays(cv: &mut Canvas, text: &mut Vec<Text>, app: &App, g: &BoardGeom) {
     let s = g.s;
-    let pos = app.game.position();
+    let pos = app.shown();
     if let Some((a, b)) = app.last_move {
         for sq in [a, b] {
             let (x, y) = g.square_px(sq, app.flipped);
@@ -324,6 +333,11 @@ fn board_overlays(cv: &mut Canvas, text: &mut Vec<Text>, app: &App, g: &BoardGeo
                 cv.blend(x + i, y + j, CHECK, 0.9 * (1.0 - smoothstep(0.1, 1.0, d)));
             }
         }
+    }
+    for sq in app.hint_squares() {
+        let (x, y) = g.square_px(sq, app.flipped);
+        cv.blend_rect(x, y, s, s, HINT, 0.40);
+        ring(cv, x, y, s, s, HINT, 0.9);
     }
     if let Some(sq) = app.lifted() {
         let (x, y) = g.square_px(sq, app.flipped);
@@ -429,6 +443,21 @@ fn cursor(cv: &mut Canvas, g: &BoardGeom, sq: Square, flipped: bool, t: f32) {
                     cv.blend(cx + dx * j, cy + dy * i, CURSOR, pulse);
                 }
             }
+        }
+    }
+}
+
+/// The marks of the last two moves (against the computer the player's own
+/// move is soon followed by the reply), each on the corner of its square.
+fn badges(text: &mut Vec<Text>, app: &App, g: &BoardGeom) {
+    let last = app.last_move.map(|(_, to)| to);
+    for (i, (m, mv)) in app.history.iter().zip(app.game.moves()).take(app.shown_ply()).rev().take(2).enumerate() {
+        // Gone if the reply took the piece.
+        if let Some(r) = m.rating
+            && (i == 0 || Some(mv.to) != last)
+        {
+            let (x, y) = g.square_px(mv.to, app.flipped);
+            text.push(Text::new(x + g.s - 3, y / 2, format!("{:^3}", r.symbol()), PANEL_OUTLINE).on(r.colour()).bold());
         }
     }
 }

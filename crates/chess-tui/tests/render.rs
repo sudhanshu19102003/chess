@@ -44,6 +44,7 @@ fn renders_at_every_size() {
             }
         }
         for i in 0..6 {
+            app.settings = (i % 2 == 1).then_some(chess_tui::app::Preference::Pieces);
             app.pixels = app.pixels.next();
             app.play_anyway = i < 3;
             for ms in [0, 90, 400] {
