@@ -388,3 +388,20 @@ fn moving_declines_a_draw_offer() {
     assert_eq!(b.signal(Signal::AcceptDraw), Err(Reject::NoDrawOffer));
     assert!(!replays(&w).agreed_draw());
 }
+
+#[test]
+fn a_rematch_swaps_colours_and_refuses_the_old_games_messages() {
+    let (mut w, mut b) = pair();
+    let old = w.play(mv("e2e4"), 0).unwrap().encode();
+    b.receive(&old).unwrap();
+    // The old White is Black now.
+    let (mut b2, mut w2) = (w.rematch(), b.rematch());
+    assert_eq!((w2.me(), b2.me()), (Color::White, Color::Black));
+    assert_eq!(w2.chain().head(), b2.chain().head());
+    assert_eq!(w2.chain().time_control(), TC);
+    assert_ne!(w2.chain().game_id(), GAME);
+    assert_ne!(w2.rematch().chain().game_id(), GAME);
+    refused(&mut b2, &old, Reject::WrongGame);
+    play(&mut w2, &mut b2, &["e2e4", "e7e5"]);
+    assert_eq!(w2.chain().head(), b2.chain().head());
+}

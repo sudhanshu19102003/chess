@@ -71,6 +71,13 @@ pub fn genesis(
     )
 }
 
+/// The id of the rematch of `game`. Both players work it out alone, and it
+/// differs from every earlier game's, so no old message fits the new game.
+pub(crate) fn rematch_id(game: &GameId) -> GameId {
+    let id = sha256(b"chess-p2p/v1/rematch", &[&game.0]).0;
+    GameId(std::array::from_fn(|i| id[i]))
+}
+
 /// The next chain head after a move: `H(head, move, think_ms, post_hash)`.
 pub fn link(head: &Hash, mv: Move, think_ms: u32, post_hash: &Hash) -> Hash {
     sha256(
