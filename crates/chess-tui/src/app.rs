@@ -7,7 +7,7 @@ use chess_verify::{Received, Signal};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use crate::clock::{self, Clock};
-use crate::engine::{self, Think};
+use crate::engine::{self, Score, Think};
 use crate::layout::{self, Fit};
 use crate::net::{Failure, NetEvent, Request};
 use crate::online::{Online, REMATCH};
@@ -353,6 +353,14 @@ pub struct App {
     pub versus: Option<Versus>,
     /// For the engine, taken by the main loop.
     pub engine_requests: Vec<engine::Request>,
+    /// How the position stands, for White, for the bar beside the board. From
+    /// a second engine (the judge), so rating a position never fills the
+    /// opponent's memory, which would strengthen its weak levels.
+    pub score: Option<Score>,
+    /// The number of moves played when the judge was last asked.
+    pub judged: Option<usize>,
+    /// For the judge, taken by the main loop.
+    pub judge_requests: Vec<engine::Request>,
     /// When this client saw the game end, for the pop-up and its confetti.
     pub ended_at: Option<Instant>,
     /// The pop-up's chosen button.
@@ -399,6 +407,9 @@ impl App {
             engine: EngineStatus::Unknown,
             versus: None,
             engine_requests: Vec::new(),
+            score: None,
+            judged: None,
+            judge_requests: Vec::new(),
             ended_at: None,
             end_choice: EndChoice::NewGame,
             end_hidden: false,
@@ -747,6 +758,37 @@ impl App {
         self.engine_requests.push(engine::Request::Think(think));
     }
 
+    /// Asks the judge about each new position. Never in a network game: it
+    /// would be engine help.
+    fn ask_judge(&mut self) {
+        let ply = self.game.moves().len();
+        if self.screen != Screen::Playing || self.online.is_some() || self.over() || self.judged == Some(ply) {
+            return;
+        }
+        self.judged = Some(ply);
+        self.judge_requests.push(engine::Request::Think(Think {
+            id: ply as u64,
+            new_game: ply == 0,
+            moves: self.game.moves().iter().map(|m| m.uci()).collect(),
+            level: engine::LEVELS.len() - 1,
+            // A pretend clock, which keeps each search to about a second.
+            left_ms: [30_000; 2],
+            increment_ms: 0,
+        }));
+    }
+
+    /// Something from the judge.
+    pub fn on_judge(&mut self, event: engine::Event) {
+        match event {
+            engine::Event::Score { id, score } if self.judged == Some(id as usize) => {
+                self.score = Some(if id % 2 == 0 { score } else { score.flipped() });
+            }
+            // No bar rather than a stale one.
+            engine::Event::Failed(_) => self.score = None,
+            _ => {}
+        }
+    }
+
     /// Something from the engine.
     pub fn on_engine(&mut self, event: engine::Event, now: Instant) {
         match event {
@@ -762,6 +804,7 @@ impl App {
                 }
                 self.engine = EngineStatus::Failed(why);
             }
+            engine::Event::Score { .. } => {}
             engine::Event::Move { id, uci } => {
                 let over = self.over();
                 let Some(v) = &mut self.versus else { return };
@@ -876,6 +919,7 @@ impl App {
             }
         }
         self.ask_engine(now);
+        self.ask_judge();
     }
 
     /// `a`: auto flip on or off. Turning it on turns the board at once.

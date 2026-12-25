@@ -100,6 +100,7 @@ fn main() {
                 }
                 app.tick(now + Duration::from_secs(1));
             }
+            app.score = Some(engine::Score::Cp(45));
             now += Duration::from_secs(2);
         }
         "lobby" => {

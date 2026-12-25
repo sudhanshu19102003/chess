@@ -30,6 +30,7 @@ fn player(me: Color, t0: Instant) -> App {
     app.on_net(NetEvent::Ready { session: Box::new(session), path, rtt: RTT }, t0 - COUNTDOWN);
     app.tick(t0);
     assert_eq!(app.screen, Screen::Playing);
+    assert!(app.judge_requests.is_empty(), "no engine help online");
     app
 }
 

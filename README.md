@@ -134,6 +134,12 @@ below 8 use Stockfish's own Skill Level with a cap on how deep and how long it
 looks. The computer does not take draw offers. To use an engine you already
 have, set `CHESS_STOCKFISH` to its path (any UCI engine works).
 
+**Who is winning.** Offline and against the computer, a bar beside the board
+shows Stockfish's view: the light part is White's winning chances, and the
+number is the lead in pawns (`+1.3` is good for White, `-1.3` for Black, `M3`
+is mate in 3). It appears once Stockfish has been downloaded (open VS COMPUTER
+once). Games online never show it, since it would be engine help.
+
 | Keys | |
 |---|---|
 | arrows or `hjkl` | move the cursor |

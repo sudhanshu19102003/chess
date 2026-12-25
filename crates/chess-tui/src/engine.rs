@@ -209,6 +209,57 @@ pub enum Event {
     Failed(String),
     /// The move for search `id`, in UCI.
     Move { id: u64, uci: String },
+    /// How search `id` rates the position so far, for the side to move.
+    Score { id: u64, score: Score },
+}
+
+/// A position's rating: positive is good for the side it is given for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Score {
+    /// Hundredths of a pawn.
+    Cp(i32),
+    /// Forced mate in this many moves.
+    Mate(i32),
+}
+
+impl Score {
+    /// From a UCI `info` line, if it has one.
+    fn parse(line: &str) -> Option<Score> {
+        let mut words = line.strip_prefix("info ")?.split_whitespace().skip_while(|w| *w != "score").skip(1);
+        let (kind, n) = (words.next()?, words.next()?.parse().ok()?);
+        match kind {
+            "cp" => Some(Score::Cp(n)),
+            "mate" => Some(Score::Mate(n)),
+            _ => None,
+        }
+    }
+
+    /// The same rating given for the other side.
+    pub fn flipped(self) -> Score {
+        match self {
+            Score::Cp(n) => Score::Cp(-n),
+            Score::Mate(n) => Score::Mate(-n),
+        }
+    }
+
+    /// The winning chances, 0 to 1, by Lichess's curve.
+    pub fn chance(self) -> f32 {
+        match self {
+            Score::Cp(n) => 1.0 / (1.0 + (-0.003_682_08 * n as f32).exp()),
+            Score::Mate(n) => if n > 0 { 1.0 } else { 0.0 },
+        }
+    }
+}
+
+impl std::fmt::Display for Score {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match *self {
+            // Not "-0.0".
+            Score::Cp(-4..=4) => write!(f, "0.0"),
+            Score::Cp(n) => write!(f, "{:+.1}", n as f32 / 100.0),
+            Score::Mate(n) => write!(f, "{}M{}", if n < 0 { "-" } else { "" }, n.abs()),
+        }
+    }
 }
 
 enum Input {
@@ -476,6 +527,9 @@ impl Worker {
     }
 
     fn line(&mut self, line: &str) {
+        if let (Some(Search { id: Some(id) }), Some(score)) = (&self.search, Score::parse(line)) {
+            self.emit(Event::Score { id: *id, score });
+        }
         let mut words = line.split_whitespace();
         if words.next() != Some("bestmove") {
             return;
@@ -689,6 +743,18 @@ mod tests {
     fn position_lines() {
         assert_eq!(think(0, 0).position(), "position startpos");
         assert_eq!(think(2, 0).position(), "position startpos moves e2e4 e2e4");
+    }
+
+    #[test]
+    fn scores() {
+        let cp = Score::parse("info depth 12 seldepth 18 multipv 1 score cp -134 nodes 9 pv e2e4").unwrap();
+        assert_eq!((cp, cp.to_string().as_str()), (Score::Cp(-134), "-1.3"));
+        assert!(cp.chance() < 0.5 && cp.flipped().chance() > 0.5);
+        let mate = Score::parse("info depth 9 score mate -3 nodes 9").unwrap();
+        assert_eq!((mate.to_string().as_str(), mate.chance()), ("-M3", 0.0));
+        assert_eq!(Score::Cp(-3).to_string(), "0.0");
+        assert_eq!(Score::parse("info string NNUE evaluation"), None);
+        assert_eq!(Score::parse("bestmove e2e4"), None);
     }
 
     #[test]

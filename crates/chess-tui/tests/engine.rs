@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 use chess_core::{Game, Move};
 use chess_tui::engine::{self, Engine, Event, Request, Think};
 
-/// Waits for the next event that is not download progress.
+/// Waits for the next event that is not download progress or a rating.
 fn next(engine: &mut Engine, limit: Duration) -> Event {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
-        if let Some(event) = engine.poll().into_iter().find(|e| !matches!(e, Event::Progress { .. })) {
+        if let Some(event) = engine.poll().into_iter().find(|e| !matches!(e, Event::Progress { .. } | Event::Score { .. })) {
             return event;
         }
         std::thread::sleep(Duration::from_millis(20));

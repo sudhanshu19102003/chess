@@ -534,3 +534,24 @@ fn an_engine_failure_stops_the_game() {
     assert!(app.over());
     assert!(!app.play_uci("e2e4", go));
 }
+
+#[test]
+fn the_judge_rates_each_position_for_white() {
+    use chess_tui::engine::{Event, Request, Score};
+    let mut app = game();
+    let now = Instant::now();
+    app.tick(now);
+    assert!(app.play_uci("e2e4", now));
+    app.tick(now);
+    app.tick(now);
+    let asked: Vec<_> = app.judge_requests.drain(..).map(|r| match r { Request::Think(t) => t.moves, other => panic!("{other:?}") }).collect();
+    assert_eq!(asked, [vec![], vec!["e2e4".to_string()]], "once for each position");
+    // A late answer about the last position is dropped.
+    app.on_judge(Event::Score { id: 0, score: Score::Cp(900) });
+    assert_eq!(app.score, None);
+    // Black to move is worse off, so White is better.
+    app.on_judge(Event::Score { id: 1, score: Score::Cp(-30) });
+    assert_eq!(app.score, Some(Score::Cp(30)));
+    app.on_judge(Event::Failed("gone".into()));
+    assert_eq!(app.score, None);
+}

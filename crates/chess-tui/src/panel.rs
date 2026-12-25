@@ -887,6 +887,29 @@ fn confetti(cv: &mut Canvas, x: i32, y: i32, side: i32, t: f32) {
     }
 }
 
+/// Who stands better: a bar in the gap between the board and the panel, its
+/// light part White's winning chances, with the rating at the leader's end.
+/// Only when the judge has rated the game.
+pub fn score_bar(cv: &mut Canvas, out: &mut Vec<Text>, app: &App, g: &BoardGeom) {
+    let Some(score) = app.score else { return };
+    let (white, label) = match app.result() {
+        Some((Some(Side::White), _)) => (1.0, "1-0".to_string()),
+        Some((Some(Side::Black), _)) => (0.0, "0-1".to_string()),
+        Some((None, _)) => (0.5, "½-½".to_string()),
+        None => (score.chance(), score.to_string()),
+    };
+    let (x, y, h) = (g.x + g.outer() + 2, g.y + g.f, 8 * g.s);
+    cv.fill_rect(x, y - 1, 5, h + 2, INLAY.scale(0.6));
+    // White's part is on White's side of the board.
+    let light = (h as f32 * white).round() as i32;
+    cv.fill_rect(x + 1, y, 3, h, PANEL_DARK);
+    cv.fill_rect(x + 1, if app.flipped { y } else { y + h - light }, 3, light, PLY_WHITE);
+    cv.fill_rect(x, y + h / 2 - 1, 5, 2, INLAY);
+    let leader_below = (white >= 0.5) != app.flipped;
+    let row = if leader_below { (g.y + g.outer() + g.slab) / 2 } else { g.y / 2 - 1 };
+    centred(out, g.x + g.outer(), 8, row, &label, TEXT);
+}
+
 /// Where captured pieces start in a strip, and the columns each takes.
 pub fn captured_x(r: Cells) -> i32 {
     r.x + 20

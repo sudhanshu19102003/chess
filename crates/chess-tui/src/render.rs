@@ -101,6 +101,7 @@ impl Renderer {
         let t = now.saturating_duration_since(app.started).as_secs_f32();
         board_overlays(&mut cv, &mut text, app, &g);
         panel::draw(&mut cv, &mut text, app, layout.panel, now);
+        panel::score_bar(&mut cv, &mut text, app, &g);
         let [top, bottom] = layout.strips;
         let (top_side, bottom_side) = if app.flipped { (Side::White, Side::Black) } else { (Side::Black, Side::White) };
         // Each strip's text sits on the row nearer the board.
