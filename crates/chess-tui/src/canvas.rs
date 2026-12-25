@@ -11,7 +11,7 @@ use ratatui::{
     style::Color,
 };
 
-use crate::octant::{OCTANTS, sextant};
+use crate::octant::{self, OCTANTS, sextant};
 use crate::terminal::Pixels;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -271,7 +271,12 @@ fn fine(cell: &mut Cell, px: &[Rgb; 8], sprite: &[bool; 8], pixels: Pixels) {
     if mask == 0 || mask == full {
         cell.set_symbol(" ").set_bg(if mask == 0 { bg } else { fg }.to_color());
     } else {
-        let c = if pixels == Pixels::Sextant { sextant(mask) } else { OCTANTS[mask as usize] };
+        let (c, fg, bg) = match (pixels, OCTANTS[mask as usize]) {
+            (Pixels::Sextant, _) => (sextant(mask), fg, bg),
+            (_, c) if octant::widely_drawn(c) => (c, fg, bg),
+            // The same picture from the opposite character.
+            _ => (OCTANTS[!mask as usize], bg, fg),
+        };
         cell.set_char(c).set_fg(fg.to_color()).set_bg(bg.to_color());
     }
 }

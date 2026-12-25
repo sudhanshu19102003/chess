@@ -39,6 +39,13 @@ pub const OCTANTS: [char; 256] = [
     '\u{1CDE1}', '\u{1CDE2}', '\u{259F}', '\u{1CDE3}', '\u{2586}', '\u{1CDE4}', '\u{1CDE5}', '\u{2588}',
 ];
 
+/// Whether every terminal with octants draws `c`. Eight of the patterns are
+/// characters from other blocks, which kitty 0.41 and foot 1.21 show as empty
+/// boxes.
+pub fn widely_drawn(c: char) -> bool {
+    matches!(c, ' ' | '\u{2580}'..='\u{259F}' | '\u{1CD00}'..='\u{1CDE5}')
+}
+
 /// The sextant character (Unicode 13) for a cell split into 2x3 pixels, with
 /// the same bit order. The empty, full and half-cell patterns are older
 /// characters, left out of the sextant block.
@@ -60,6 +67,13 @@ pub fn bits(c: char) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rare_octants_have_a_common_opposite() {
+        for bits in 0..=255u8 {
+            assert!(widely_drawn(OCTANTS[bits as usize]) || widely_drawn(OCTANTS[!bits as usize]), "{bits:08b}");
+        }
+    }
 
     #[test]
     fn sextants_match_unicode() {
